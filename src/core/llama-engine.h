@@ -91,12 +91,16 @@ private:
   processTextPrompt(const std::string &userText, int32_t nCtx,
                     llama_pos &nextPos, int32_t &nPromptTokens,
                     double &promptSec,
-                    const std::chrono::steady_clock::time_point &promptStart);
+                    const std::chrono::steady_clock::time_point &promptStart,
+                    llama_tokens *specPrompt = nullptr,
+                    llama_token *specLast = nullptr);
 
   // Обрабатывает один принятый токен (декодирование, UTF-8, stripChannels).
   // Возвращает true, если достигнут EOG и генерацию нужно остановить.
   bool handleAcceptedToken(llama_token tok, std::string &full,
                            std::string &pending, int &nGen);
+
+  QString stripChannels(const QString &incoming); 
 
   // Эмитит сигналы статистики каждые 16 токенов
   void
@@ -113,10 +117,15 @@ private:
   common_sampler *sampler = nullptr;
   const llama_vocab *vocab = nullptr;
   mtmd_context *mctx = nullptr;
-  std::string channelHold;
+
   QString currentModelPath;
   QString currentMmprojPath;
   QString currentMtpPath;
+
+  std::string channelHold;
+  bool insideChannel = false;
+  std::string channelParseHold;
+  bool inGemmaChannel = false;
 
   // Память диалога: пары (роль, текст). Именно это позволяет модели
   // «помнить» предыдущие ходы, а не начинать каждый ответ с нуля.

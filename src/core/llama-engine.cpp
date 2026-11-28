@@ -58,30 +58,7 @@ constexpr const char *kChatMLTemplate =
     "{% endfor %}"
     "{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}";
 
-// Убирает маркеры каналов из потока; если маркер разрезан между токенами,
-// хвост придерживается в hold до следующего куска.
-QString stripChannels(std::string &hold, const QString &incoming) {
-  hold += incoming.toStdString();
 
-  // сколько байт безопасно отдать: хвост не должен совпадать
-  // с началом какого-либо маркера
-  size_t keep = hold.size();
-  for (auto t : kChannelTags) {
-    const size_t maxK = std::min(t.size() - 1, hold.size());
-    for (size_t k = maxK; k > 0; --k)
-      if (hold.compare(hold.size() - k, k, t.substr(0, k)) == 0)
-        keep = std::min(keep, hold.size() - k);
-  }
-  std::string out = hold.substr(0, keep);
-  hold.erase(0, keep);
-
-  for (auto t : kChannelTags) {
-    size_t pos;
-    while ((pos = out.find(t)) != std::string::npos)
-      out.erase(pos, t.size());
-  }
-  return QString::fromUtf8(out.c_str(), static_cast<int>(out.size()));
-}
 
 // Сколько позиций занимает последовательность 0 в памяти контекста.
 // В новых llama.cpp подсчёт ячеек заменён на позиции памяти.
@@ -499,6 +476,110 @@ LlamaWorker::~LlamaWorker() {
     llama_model_free(model);
 }
 
+  const std::string markers_all[] = {
+      "<|channel>", "<channel|>",
+      "<|channel|>", "<|im_start|>", "<|im_end|>", "<|im_sep|>"
+  };
+
+// Убирает маркеры каналов из потока; если маркер разрезан между токенами,
+// хвост придерживается в hold до следующего куска.
+QString LlamaWorker::stripChannels(const QString &incoming) {
+
+    // fprintf(stderr,
+    //         "[Gemma4 stripChannels] CALLED, incoming='%s', inGemmaChannel=%d\n",
+    //         incoming.toUtf8().constData(), inGemmaChannel);
+    channelParseHold += incoming.toStdString();
+
+    QString out;
+
+    const std::string marker = "<channel|>";
+    const std::string opening = "<|channel>";
+
+    while (!channelParseHold.empty()) {
+        // Ищем начало заголовка канала.
+        if (!inGemmaChannel) {
+          fprintf(stderr,
+                  "[stripChannels] SEARCH opening='%s' (len=%zu), hold='%s' (len=%zu)\n",
+                  opening.c_str(), opening.size(),
+                  channelParseHold.c_str(), channelParseHold.size());
+          const size_t pos = channelParseHold.find(opening);
+          fprintf(stderr,
+                  "[stripChannels] FIND pos=%zu, npos=%zu\n",
+                  pos, std::string::npos);
+          if (pos != std::string::npos) {
+              if (pos > 0) {
+                  out += QString::fromUtf8(
+                      channelParseHold.data(), static_cast<int>(pos));
+              }
+
+              channelParseHold.erase(0, pos + opening.size());
+              inGemmaChannel = true;
+
+              fprintf(stderr,
+                      "[stripChannels] OPEN marker found at %zu\n", pos);
+              continue;
+          }
+
+          // Маркера нет — выдаём весь текст, кроме возможного
+          // незавершённого префикса маркера в конце.
+          size_t keep = 0;
+
+          const size_t maxKeep = std::min(
+              channelParseHold.size(), opening.size() - 1);
+
+          for (size_t k = maxKeep; k > 0; --k) {
+              if (channelParseHold.compare(
+                      channelParseHold.size() - k,
+                      k,
+                      opening, 0, k) == 0) {
+                  keep = k;
+                  break;
+              }
+          }
+
+          const size_t safe = channelParseHold.size() - keep;
+
+          if (safe == 0)
+              break;
+
+          out += QString::fromUtf8(
+              channelParseHold.data(), static_cast<int>(safe));
+
+          channelParseHold.erase(0, safe);
+          break;
+        }
+
+        // Внутри заголовка канала: ищем его закрытие.
+        const size_t pos = channelParseHold.find(marker);
+        
+        fprintf(stderr, "[stripChannels] CLOSE channel marker found\n");
+
+        if (pos != std::string::npos) {
+            // До закрывающего маркера находится имя канала,
+            // например "thought". Это метаданные, не текст ответа.
+            channelParseHold.erase(0, pos + marker.size());
+            inGemmaChannel = false;
+            continue;
+        }
+
+        // Удерживаем возможный частичный закрывающий маркер.
+        const size_t keep = marker.size() - 1;
+
+        if (channelParseHold.size() <= keep)
+            break;
+
+        const size_t safe = channelParseHold.size() - keep;
+        channelParseHold.erase(0, safe);
+        break;
+    }
+    fprintf(stderr,
+            "[stripChannels] RETURN out='%s', hold='%s', inGemmaChannel=%d\n",
+            out.toUtf8().constData(),
+            channelParseHold.c_str(),
+            inGemmaChannel);
+    return out;
+}
+
 bool LlamaWorker::ensureLoaded() {
   if (model && context)
     return true;
@@ -733,24 +814,30 @@ std::string LlamaWorker::buildPrompt() const {
   } else {
     tmpl = kChatMLTemplate;
   }
-  qDebug().noquote() << "[ChatTemplate] Full template:\n"
-                     << QString::fromUtf8(tmpl);
+  //qDebug().noquote() << "[ChatTemplate] Full template:\n"
+  //                   << QString::fromUtf8(tmpl);
   qDebug().noquote() << "[ChatTemplate] Source:"
                      << (isQwenFamily ? "forced ChatML" : "GGUF/fallback")
                      << "\n[ChatTemplate] Length:" << strlen(tmpl)
                      << "\n[ChatTemplate] Full template:\n"
                      << QString::fromUtf8(tmpl);
 
+ 
   // 3. Пробуем применить выбранный шаблон
   int32_t n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true,
                                         nullptr, 0);
 
+     fprintf(stderr,
+        "[ChatTemplate] GGUF apply result: n=%d, template_len=%zu\n",
+        n, strlen(tmpl));                                   
   // 4. Если даже выбранный шаблон не сработал (крайне редкий случай), пробуем
   // Gemma как последний шанс
   if (n < 0) {
+    fprintf(stderr,
+            "[ChatTemplate] GGUF template rejected; switching to Gemma fallback\n");
+
     tmpl = kGemmaTemplate;
-    n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, nullptr,
-                                  0);
+    n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, nullptr, 0);
   }
 
   if (n < 0) {
@@ -762,6 +849,8 @@ std::string LlamaWorker::buildPrompt() const {
   std::string out(static_cast<size_t>(n), '\0');
   llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, out.data(),
                             n);
+  qDebug().noquote() << "[ChatTemplate] RENDERED PROMPT:\n"
+                     << QString::fromUtf8(out.data(), n);
 
   // 6. Расширенная диагностика
   fprintf(
@@ -815,6 +904,9 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
 
   mtmd_bitmap *bmp = nullptr;
   bool hasImage = !imagePath.isEmpty();
+  llama_seq_id seq_id = 0;
+  llama_token id_last = 0;
+  llama_tokens prompt_tokens;
 
   // 3. Обработка промпта (выбор ветки)
   bool promptOk = false;
@@ -823,7 +915,9 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                                   nPromptTokens, promptSec, promptStart, bmp);
   } else {
     promptOk = processTextPrompt(userText, nCtx, nextPos, nPromptTokens,
-                                 promptSec, promptStart);
+                                 promptSec, promptStart,
+                                 spec ? &prompt_tokens : nullptr,
+                                 spec ? &id_last : nullptr);
   }
 
   if (!promptOk)
@@ -839,26 +933,6 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     // --- ВЕТКА SPECULATIVE DECODING ---
     qDebug() << "[SilverBrain] Using speculative decoding with MTP";
 
-    llama_seq_id seq_id = 0;
-    llama_token id_last = 0;
-    llama_tokens prompt_tokens;
-
-    // Получаем токены промпта для инициализации спекуляции
-    {
-      std::vector<llama_token> tokens;
-      const std::string formatted = buildPrompt();
-      tokens.resize(formatted.size() + 2);
-      int n = llama_tokenize(vocab, formatted.c_str(), formatted.size(),
-                             tokens.data(), tokens.size(), true, true);
-      if (n > 0) {
-        tokens.resize(n);
-        if (!tokens.empty()) {
-          id_last = tokens.back();
-          prompt_tokens.assign(tokens.begin(), tokens.end() - 1);
-        }
-      }
-    }
-
     if (prompt_tokens.empty()) {
       emit generationError(
           QStringLiteral("Failed to prepare prompt for speculative decoding"));
@@ -866,81 +940,127 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     }
 
     common_speculative_begin(spec, seq_id, prompt_tokens);
+
     llama_tokens draft;
     int n_past = static_cast<int>(prompt_tokens.size());
     bool finish_requested = false;
     while (nGen < kMaxNewTokens && !stopRequested.load()) {
-      int n_draft_max = std::max(nCtx - n_past - 2, 0);
-
+      int n_draft_max = std::max(
+          std::min(nCtx - n_past - 2, kMaxNewTokens - nGen - 1),
+          0
+      );
       common_speculative_get_draft_params(spec, seq_id) = {
           true, n_draft_max, n_past, id_last, &prompt_tokens, &draft};
+          {
+      auto * mem_dft = llama_get_memory(spec_init->context());
+
+      qDebug() << "[MTP] before draft:"
+              << "n_past =" << n_past
+              << "dft_min =" << llama_memory_seq_pos_min(mem_dft, seq_id)
+              << "dft_max =" << llama_memory_seq_pos_max(mem_dft, seq_id);
       common_speculative_draft(spec);
-
-      if (draft.empty()) {
-        // Fallback на обычную генерацию
-        llama_token tok = common_sampler_sample(sampler, context, -1);
-        common_sampler_accept(sampler, tok, true);
-
-        if (handleAcceptedToken(tok, full, pending, nGen))
-          break;
-
-        if (!decodeTokens(context, &tok, 1, nextPos)) {
-          emit generationError(QStringLiteral("llama_process failed"));
-          return;
-        }
-        ++nextPos;
-        id_last = tok;
-        prompt_tokens.push_back(tok);
-        ++n_past;
-        emitGenerationStats(nGen, genStart);
-        continue;
-      }
+          }
 
       // Верификация драфта
       common_batch batch_tgt(context);
-      batch_tgt.add(id_last, n_past, seq_id, true);
+
+      //batch_tgt.clear();
+      batch_tgt.add(id_last, n_past++, seq_id, true);
+
       for (size_t i = 0; i < draft.size(); ++i) {
-        batch_tgt.add(draft[i], n_past + 1 + static_cast<int>(i), seq_id, true);
+          batch_tgt.add(
+              draft[i],
+              n_past + static_cast<int>(i),
+              seq_id,
+              true);
       }
 
-      if (llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch_tgt.get()) !=
-          0) {
-        emit generationError(QStringLiteral("Speculative verification failed"));
-        return;
+      if (llama_process(
+              context,
+              LLAMA_PROCESS_TYPE_DECODE,
+              batch_tgt.get()) != 0) {
+          emit generationError(
+              QStringLiteral("Speculative verification failed"));
+          return;
+      }
+
+      if (!common_speculative_process(spec, batch_tgt)) {
+          emit generationError(
+              QStringLiteral("Speculative batch processing failed"));
+          return;
       }
 
       std::vector<int> idxs;
       idxs.reserve(draft.size() + 1);
-      for (size_t i = 0; i <= draft.size(); ++i)
-        idxs.push_back(static_cast<int>(i));
+
+      for (size_t i = 0; i <= draft.size(); ++i) {
+          idxs.push_back(static_cast<int>(i));
+      }
 
       auto accepted_ids = common_sampler_sample_and_accept_n(
           sampler, context, idxs, draft, false);
+
       if (accepted_ids.empty()) {
-        emit generationError(
-            QStringLiteral("No tokens accepted in speculative step"));
-        return;
+          emit generationError(
+              QStringLiteral("No tokens accepted in speculative step"));
+          return;
       }
 
-      // Обработка принятых токенов
+      // Сообщаем speculative subsystem о принятых draft-токенах.
+      common_speculative_accept(
+          spec,
+          seq_id,
+          static_cast<uint16_t>(accepted_ids.size() - 1));
+
+      // Обновляем историю и последний токен.
       for (size_t i = 0; i < accepted_ids.size(); ++i) {
-        llama_token tok = accepted_ids[i];
-        if (i < accepted_ids.size() - 1) {
-          if (handleAcceptedToken(tok, full, pending, nGen)) {
-            finish_requested = true;
-            break;
+          prompt_tokens.push_back(id_last);
+          id_last = accepted_ids[i];
+
+          if (handleAcceptedToken(id_last, full, pending, nGen)) {
+              finish_requested = true;
+              break;
           }
-          prompt_tokens.push_back(tok);
-          ++n_past;
-        } else {
-          id_last = tok;
-        }
       }
+
+      // Учитываем только принятые draft-токены.
+      n_past += static_cast<int>(accepted_ids.size()) - 1;
+      llama_memory_seq_rm(
+          llama_get_memory(spec_init->context()),
+          seq_id,
+          n_past,
+          -1
+      );
+
       draft.clear();
-      emitGenerationStats(nGen, genStart);
+      // Удаляем из KV cache отвергнутые токены.
+      llama_memory_seq_rm(
+          llama_get_memory(context),
+          seq_id,
+          n_past,
+          -1);
+
+      bool removed = llama_memory_seq_rm(
+          llama_get_memory(spec_init->context()),
+          seq_id,
+          n_past,
+          -1
+      );
+{
+      auto * mem_dft = llama_get_memory(spec_init->context());
+
+      qDebug() << "[MTP] after draft KV cleanup:"
+              << "n_past =" << n_past
+              << "removed =" << removed
+              << "dft_min =" << llama_memory_seq_pos_min(mem_dft, seq_id)
+              << "dft_max =" << llama_memory_seq_pos_max(mem_dft, seq_id);    
+            emitGenerationStats(nGen, genStart);
+}
       if (finish_requested)
         break;
-    }
+    } // while (nGen < kMaxNewTokens
+
+
     qDebug() << "[SilverBrain] Speculative decoding completed. Generated"
              << nGen << "tokens";
   } else {
@@ -948,6 +1068,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     bool finish_requested = false;
     for (int i = 0; i < kMaxNewTokens; ++i) {
       if (stopRequested.load()) {
+        fprintf(stderr, "[Generation] Stop requested by user, i=%d\n", i);
         stopRequested.store(false);
         finish_requested = true;
         break;
@@ -970,7 +1091,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       emitGenerationStats(nGen, genStart);
     }
     if (finish_requested) {
-      qDebug() << "[SilverBrain] Generation finished by user request or error.";
+      qDebug() << "[SilverBrain] Generation finished. nGen =" << nGen;
     } else {
       qDebug()
           << "[SilverBrain] Generation finished after reaching max tokens.";
@@ -1239,89 +1360,166 @@ bool LlamaWorker::processImagePrompt(
   return true;
 }
 
+
 bool LlamaWorker::processTextPrompt(
     const std::string &userText, int32_t nCtx, llama_pos &nextPos,
     int32_t &nPromptTokens, double &promptSec,
-    const std::chrono::steady_clock::time_point &promptStart) {
-  std::vector<llama_token> tokens;
-  while (true) {
-    const std::string formatted = buildPrompt();
-    if (formatted.empty()) {
-      emit generationError(QStringLiteral("Failed to build chat template"));
-      return false;
+    const std::chrono::steady_clock::time_point &promptStart,
+    llama_tokens *specPrompt,
+    llama_token *specLast)
+{
+    std::vector<llama_token> tokens;
+
+    while (true) {
+        const std::string formatted = buildPrompt();
+
+        if (formatted.empty()) {
+            emit generationError(
+                QStringLiteral("Failed to build chat template"));
+            return false;
+        }
+
+        const bool hasSystem =
+            !history.empty() && history.front().first == "system";
+        const bool firstTurn =
+            (history.size() == (hasSystem ? 2u : 1u));
+        const bool addSpecial =
+            firstTurn && formatted.rfind("<bos>", 0) != 0;
+
+        tokens.resize(formatted.size() + 2);
+
+        int n = llama_tokenize(
+            vocab, formatted.c_str(),
+            static_cast<int32_t>(formatted.size()),
+            tokens.data(), static_cast<int32_t>(tokens.size()),
+            addSpecial, true);
+
+        if (n < 0) {
+            tokens.resize(static_cast<size_t>(-n));
+
+            n = llama_tokenize(
+                vocab, formatted.c_str(),
+                static_cast<int32_t>(formatted.size()),
+                tokens.data(), static_cast<int32_t>(tokens.size()),
+                addSpecial, true);
+
+            if (n < 0) {
+                emit generationError(
+                    QStringLiteral("Tokenization failed"));
+                return false;
+            }
+        }
+
+        if (n == 0) {
+            emit generationError(
+                QStringLiteral("Empty prompt after template"));
+            return false;
+        }
+
+        tokens.resize(static_cast<size_t>(n));
+
+        const int64_t maxNew = kMaxNewTokens;
+
+        if (static_cast<int64_t>(n) + maxNew <= nCtx - kCtxReserve) {
+            break;
+        }
+
+        if (history.size() <= 1) {
+            emit generationError(
+                QStringLiteral("Prompt too long: %1 tokens, ctx %2")
+                    .arg(n)
+                    .arg(nCtx));
+            return false;
+        }
+
+        const size_t eraseFrom =
+            (history.front().first == "system") ? 1 : 0;
+
+        history.erase(
+            history.begin() + static_cast<long>(eraseFrom));
     }
 
-    const bool hasSystem =
-        !history.empty() && history.front().first == "system";
-    const bool firstTurn = (history.size() == (hasSystem ? 2u : 1u));
-    const bool addSpecial = firstTurn && formatted.rfind("<bos>", 0) != 0;
+    llama_memory_clear(llama_get_memory(context), true);
+    nextPos = 0;
 
-    tokens.resize(formatted.size() + 2);
-    int n = llama_tokenize(
-        vocab, formatted.c_str(), static_cast<int32_t>(formatted.size()),
-        tokens.data(), static_cast<int32_t>(tokens.size()), addSpecial, true);
+    const int32_t nBatch =
+        static_cast<int32_t>(llama_n_batch(context));
+    const int32_t nTok =
+        static_cast<int32_t>(tokens.size());
 
-    if (n < 0) {
-      tokens.resize(static_cast<size_t>(-n));
-      n = llama_tokenize(vocab, formatted.c_str(),
-                         static_cast<int32_t>(formatted.size()), tokens.data(),
-                         static_cast<int32_t>(tokens.size()), addSpecial, true);
-      if (n < 0) {
-        emit generationError(QStringLiteral("Tokenization failed"));
-        return false;
-      }
+    if (specPrompt && specLast) {
+        // MTP: последний prompt token остаётся для speculative loop.
+        if (nTok < 2) {
+            emit generationError(
+                QStringLiteral("Prompt is too short for speculative decoding"));
+            return false;
+        }
+
+        specPrompt->assign(tokens.begin(), tokens.end() - 1);
+        *specLast = tokens.back();
+
+        common_batch batch_prompt(context);
+
+        for (int32_t i = 0; i < nTok - 1; ++i) {
+            batch_prompt.add(tokens[i], i, 0, false);
+        }
+
+        if (llama_process(
+                context,
+                LLAMA_PROCESS_TYPE_DECODE,
+                batch_prompt.get()) != 0) {
+            emit generationError(
+                QStringLiteral("Prompt processing failed"));
+            return false;
+        }
+
+        if (!common_speculative_process(spec, batch_prompt)) {
+            emit generationError(
+                QStringLiteral("Failed to process speculative prompt"));
+            return false;
+        }
+
+        nextPos = nTok - 1;
+    } else {
+        // Обычный режим: обрабатываем весь prompt частями.
+        for (int32_t pos = 0; pos < nTok;) {
+            const int32_t chunk =
+                std::min(nBatch, nTok - pos);
+
+            if (!decodeTokens(
+                    context, tokens.data() + pos,
+                    chunk, nextPos)) {
+                emit generationError(
+                    QStringLiteral("llama_process failed"));
+                return false;
+            }
+
+            nextPos += chunk;
+            pos += chunk;
+
+            emit promptProgress(
+                static_cast<int>(
+                    (static_cast<double>(pos) / nTok) * 100.0));
+        }
     }
 
-    if (n == 0) {
-      emit generationError(QStringLiteral("Empty prompt after template"));
-      return false;
-    }
+    emit promptProgress(100);
 
-    tokens.resize(static_cast<size_t>(n));
-    const int64_t maxNew = kMaxNewTokens;
+    nPromptTokens = nTok;
 
-    if (static_cast<int64_t>(n) + maxNew <= nCtx - kCtxReserve)
-      break;
+    promptSec =
+        std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - promptStart)
+            .count();
 
-    if (history.size() <= 1) {
-      emit generationError(QStringLiteral("Prompt too long: %1 tokens, ctx %2")
-                               .arg(n)
-                               .arg(nCtx));
-      return false;
-    }
+    const int32_t freeCells =
+        static_cast<int32_t>(llama_n_ctx(context)) -
+        usedTokens(context);
 
-    const size_t eraseFrom = (history.front().first == "system") ? 1 : 0;
-    history.erase(history.begin() + static_cast<long>(eraseFrom));
-  }
-
-  llama_memory_clear(llama_get_memory(context), true);
-  const int32_t nBatch = static_cast<int32_t>(llama_n_batch(context));
-  const int32_t nTok = static_cast<int32_t>(tokens.size());
-
-  for (int32_t pos = 0; pos < nTok;) {
-    const int32_t chunk = std::min(nBatch, nTok - pos);
-    if (!decodeTokens(context, tokens.data() + pos, chunk, nextPos)) {
-      emit generationError(QStringLiteral("llama_process failed"));
-      return false;
-    }
-    nextPos += chunk;
-    pos += chunk;
-    emit promptProgress(
-        static_cast<int>((static_cast<double>(pos) / nTok) * 100.0));
-  }
-
-  emit promptProgress(100);
-  nPromptTokens = nTok;
-  promptSec = std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                            promptStart)
-                  .count();
-
-  int32_t freeCells =
-      static_cast<int32_t>(llama_n_ctx(context)) - usedTokens(context);
-  emit contextFree(freeCells);
-
-  return true;
+    emit contextFree(freeCells);
+    return true;
 }
+
 
 bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
                                       std::string &pending, int &nGen) {
@@ -1331,7 +1529,7 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
   if (n > 0) {
     pending.append(piece, n);
     const QString text = takeDecodableUtf8(pending);
-    const QString clean = stripChannels(channelHold, text);
+    const QString clean = stripChannels(text);
     if (clean.isEmpty() && !text.isEmpty()) {
       fprintf(stderr,
               "[DEBUG STRIPPED] Text was eaten by stripChannels: '%s'\n",
@@ -1372,7 +1570,11 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
   }
 
   ++nGen;
-  return llama_vocab_is_eog(vocab, tok);
+  const bool eog = llama_vocab_is_eog(vocab, tok);
+  if (eog) {
+    fprintf(stderr, "[Generation] EOG token=%d, nGen=%d\n", tok, nGen);
+  }
+  return eog;
 }
 
 void LlamaWorker::emitGenerationStats(
@@ -1397,11 +1599,9 @@ void LlamaWorker::finalizeGeneration(
     full += QString::fromUtf8(pending.data(), static_cast<int>(pending.size()))
                 .toStdString();
   }
-  if (!channelHold.empty()) {
-    const QString tail = stripChannels(channelHold, QString());
-    if (!tail.isEmpty()) {
-      full += tail.toStdString();
-    }
+  if (!channelParseHold.empty() && !inGemmaChannel) {
+    full += channelParseHold;
+    channelParseHold.clear();
   }
 
   history.emplace_back("assistant", full);

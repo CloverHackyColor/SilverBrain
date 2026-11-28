@@ -18,10 +18,14 @@ Item {
         anchors.left: root.isUser ? undefined : parent.left
         anchors.right: root.isUser ? parent.right : undefined
 
-        width: root.reasoningText.length > 0
-            ? parent.width * 0.8
-            : Math.min(parent.width * 0.8,
-                        Math.max(120, msg.implicitWidth + 24))
+    //    width: root.reasoningText.length > 0
+    //        ? parent.width * 0.8
+    //        : Math.min(parent.width * 0.8,
+    //                    Math.max(120, msg.implicitWidth + 24))
+        width: !root.isUser && root.reasoningText.length > 0
+        ? parent.width * 0.8
+        : Math.min(parent.width * 0.8,
+                    Math.max(120, msg.implicitWidth + 24))
 
         implicitHeight: content.implicitHeight + 20
 
@@ -42,6 +46,7 @@ Item {
             Item {
                 width: content.width
                 height: 28
+                visible: !root.isUser && root.reasoningText.length > 0
 
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
@@ -66,7 +71,8 @@ Item {
             }
             // Содержимое reasoning
             TextEdit {
-                visible: root.reasoningExpanded &&
+                visible: !root.isUser && 
+                         root.reasoningExpanded &&
                          root.reasoningText.length > 0
 
                 readOnly: true
