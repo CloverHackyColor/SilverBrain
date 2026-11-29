@@ -42,10 +42,11 @@ public:
   std::atomic<bool> stopRequested{false};
 
 public slots:
-  Q_INVOKABLE void clearHistory() {
-    history.clear();
-    channelHold.clear();
-  }
+  Q_INVOKABLE void clearHistory();
+  //  {
+  //   history.clear();
+  //   channelHold.clear();
+  // }
 
   bool saveHistory(const QString &path);
   bool loadHistory(const QString &path);
@@ -283,7 +284,7 @@ private:
   qreal m_loadProgress = 0.0;
   int m_contextSize = 8192;
   qreal m_temperature = 0.2;
-  qreal m_repeatPenalty = 1.0;
+  qreal m_repeatPenalty = 1.15;
   qreal m_presencePenalty = 0.0;
   qreal m_frequencyPenalty = 0.0;
   QString m_mmprojPath;
