@@ -35,8 +35,9 @@ class SilverBrainEngine : public QObject {
   Q_PROPERTY(bool indexReady READ indexReady NOTIFY indexReadyChanged)
   Q_PROPERTY(bool isIndexing READ isIndexing NOTIFY isIndexingChanged)
   Q_PROPERTY(float indexProgress READ indexProgress NOTIFY indexProgressChanged)
-  Q_PROPERTY(
-      QString indexingStatus READ indexingStatus NOTIFY indexingStatusChanged)
+  Q_PROPERTY(QString indexingStatus READ indexingStatus NOTIFY indexingStatusChanged)
+  Q_PROPERTY(bool mtpAvailable READ mtpAvailable NOTIFY mtpAvailableChanged)
+  Q_PROPERTY(bool mtpEnabled   READ mtpEnabled   NOTIFY mtpEnabledChanged)
 
 public:
   explicit SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
@@ -54,6 +55,7 @@ public:
     m_llm->loadHistoryFrom(url);
   }
   Q_INVOKABLE void ask(const QString &prompt);
+  Q_INVOKABLE void setMtpEnabled(bool on) { m_llm->setMtpEnabled(on); }
 
   // Управление индексом
   Q_INVOKABLE void buildIndex();
@@ -88,6 +90,9 @@ public:
   void setFrequencyPenalty(qreal v) { m_llm->setFrequencyPenalty(v); }
   void setImagePath(const QString &v) { m_llm->setImagePath(v); }
 
+  bool mtpAvailable() const { return m_llm->mtpAvailable(); }
+  bool mtpEnabled()   const { return m_llm->mtpEnabled(); }
+
 signals:
   // Проксирование сигналов LlamaEngine
   void modelLoaded(bool ok, const QString &error);
@@ -111,6 +116,9 @@ signals:
   void contextFree(int cellsLeft);
   void statsAppended(QString line);
   void historySaved(bool ok);
+
+  void mtpAvailableChanged();
+  void mtpEnabledChanged();
 
   // Свои сигналы
   void projectPathChanged();

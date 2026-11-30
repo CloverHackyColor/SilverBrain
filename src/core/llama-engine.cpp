@@ -479,6 +479,9 @@ static QString findDraft(const QString &modelPath) {
 LlamaWorker::~LlamaWorker() {
   if (sampler)
     common_sampler_free(sampler);
+  if (spec_init) {
+    spec_init.reset();   // draft-модель/контекст не переживают выгрузку
+  }
   if (spec)
     common_speculative_free(spec);
   if (context)
@@ -593,6 +596,92 @@ QString LlamaWorker::stripChannels(const QString &incoming) {
     return out;
 }
 
+void LlamaWorker::initSpeculative(const QString &mtpPath) {
+  const bool hasBuiltIn = m_hasBuiltInMTP;
+
+  if (!hasBuiltIn && mtpPath.isEmpty()) {
+    qDebug() << "[SilverBrain] No MTP detected (neither built-in nor "
+                "external). Running in standard mode.";
+    currentMtpPath = "";
+    emit mtpAvailableChanged(false); 
+    emit mtpEnabledChanged(false);
+    return;
+  }
+
+  if (hasBuiltIn) {
+    qDebug() << "[SilverBrain] Model has built-in MTP (nextn_predict_layers "
+                "> 0). Enabling speculative decoding.";
+  } else {
+    qDebug() << "[SilverBrain] Autodetect: found external MTP draft:"
+             << mtpPath;
+  }
+
+  common_params spec_params;
+  spec_params.model.path = currentModelPath.toStdString();
+  spec_params.speculative.types = {COMMON_SPECULATIVE_TYPE_DRAFT_MTP};
+  spec_params.speculative.draft.n_max = 5;
+  spec_params.speculative.draft.probabilistic = true;
+
+  if (!mtpPath.isEmpty())
+    spec_params.speculative.draft.mparams.path = mtpPath.toStdString();
+
+  try {
+    spec_init = common_speculative_init_from_params(spec_params, model, context);
+    if (spec_init) {
+      spec_params.speculative.draft.ctx_tgt = context;
+      spec_params.speculative.draft.ctx_dft = spec_init->context();
+      spec = common_speculative_init(spec_params.speculative, 1);
+      if (spec) {
+        qDebug() << "[SilverBrain] MTP speculative decoding initialized";
+        currentMtpPath = hasBuiltIn ? QStringLiteral("(built-in)") : mtpPath;
+        emit mtpAvailableChanged(true); 
+        emit mtpEnabledChanged(true);
+        return;
+      }
+      qWarning() << "[SilverBrain] common_speculative_init returned nullptr";
+      spec_init.reset();
+      spec = nullptr;
+    } else {
+      qWarning() << "[SilverBrain] common_speculative_init_from_params failed";
+    }
+  } catch (const std::exception &e) {
+    qWarning() << "[SilverBrain] Failed to init MTP:" << e.what();
+    spec = nullptr;
+    if (spec_init)
+      spec_init.reset();
+  }
+
+  currentMtpPath = "";
+  emit mtpEnabledChanged(false);
+}
+
+void LlamaWorker::setMtpEnabled(bool on) {
+  if (on) {
+    if (spec) {
+      emit mtpEnabledChanged(true);
+      return;
+    }
+    if (!m_hasBuiltInMTP && m_mtpDraftPath.isEmpty()) {
+      emit mtpEnabledChanged(false);
+      return;
+    }
+    initSpeculative(m_mtpDraftPath);
+    return;
+  }
+
+  if (!spec) {
+    emit mtpEnabledChanged(false);
+    return;
+  }
+  common_speculative_free(spec);
+  spec = nullptr;
+  if (spec_init)
+    spec_init.reset();          // освобождает draft-контекст и его KV-кэш
+  currentMtpPath = "";
+  qDebug() << "[SilverBrain] MTP disabled: speculative context released";
+  emit mtpEnabledChanged(false);
+}
+
 bool LlamaWorker::ensureLoaded() {
   if (model && context)
     return true;
@@ -626,9 +715,9 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
   };
   modelParams.progress_callback_user_data = this;
   // 1. Определяем наличие встроенного MTP до загрузки модели.
-  const bool hasBuiltInMTP = 
+  m_hasBuiltInMTP  = 
     MtpAutoDetect::modelHasMTP(modelPath);
-  modelParams.load_mtp = hasBuiltInMTP;
+  modelParams.load_mtp = m_hasBuiltInMTP;
 
   model =
       llama_model_load_from_file(modelPath.toStdString().c_str(), modelParams);
@@ -637,14 +726,7 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
     return;
   }
   vocab = llama_model_get_vocab(model);
-  // { // диагностика: цел ли спец-токен в вашем GGUF
-  //   std::vector<char> buf(1 << 16);
-  //   int len = llama_model_meta_val_str(model, "tokenizer.chat_template",
-  //                                      buf.data(), buf.size());
-  //           buf.data());
-  //   //  fprintf(stderr, "[chat_template] len=%d\n%.*s\n", len, len > 0 ? len : 0,
-  
-  // }
+
 
   llama_context_params ctxParams = llama_context_default_params();
   ctxParams.n_ctx = static_cast<uint32_t>(nCtx);
@@ -702,77 +784,11 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
 
   QString mtpPath;
 
-  if (!hasBuiltInMTP) {
-    // Ищем внешний файл только если встроенного MTP нет
+  if (!m_hasBuiltInMTP)
     mtpPath = MtpAutoDetect::findDraft(modelPath);
-  }
+  m_mtpDraftPath = mtpPath;
 
-  if (hasBuiltInMTP || !mtpPath.isEmpty()) {
-    if (hasBuiltInMTP) {
-      qDebug() << "[SilverBrain] Model has built-in MTP (nextn_predict_layers "
-                  "> 0). Enabling speculative decoding.";
-    } else {
-      qDebug() << "[SilverBrain] Autodetect: found external MTP draft:"
-               << mtpPath;
-    }
-
-    common_params spec_params;
-    spec_params.model.path = modelPath.toStdString();
-
-    // Указываем тип спекуляции
-    spec_params.speculative.types = {COMMON_SPECULATIVE_TYPE_DRAFT_MTP};
-
-    // Количество токенов для драфта (для встроенного MTP обычно 3-5)
-    spec_params.speculative.draft.n_max = 5;
-
-    // КРИТИЧНО: Включаем вероятностное сэмплирование для корректной работы с
-    // temperature > 0
-    spec_params.speculative.draft.probabilistic = true;
-
-    // Если MTP внешний, указываем путь.
-    // Если встроенный, оставляем path пустым, и llama.cpp сама возьмет головы
-    // из основной модели.
-    if (!mtpPath.isEmpty()) {
-      spec_params.speculative.draft.mparams.path = mtpPath.toStdString();
-    }
-
-    try {
-      spec_init =
-          common_speculative_init_from_params(spec_params, model, context);
-
-      if (spec_init) {
-        spec_params.speculative.draft.ctx_tgt = context;
-        spec_params.speculative.draft.ctx_dft = spec_init->context();
-
-        spec = common_speculative_init(spec_params.speculative, 1);
-
-        if (spec) {
-          qDebug() << "[SilverBrain] MTP speculative decoding initialized "
-                      "successfully";
-          // Сохраняем статус для отладки или UI
-          currentMtpPath =
-              hasBuiltInMTP ? QStringLiteral("(built-in)") : mtpPath;
-        } else {
-          qWarning()
-              << "[SilverBrain] common_speculative_init returned nullptr";
-          spec_init.reset();
-          spec = nullptr;
-        }
-      } else {
-        qWarning()
-            << "[SilverBrain] common_speculative_init_from_params failed";
-      }
-    } catch (const std::exception &e) {
-      qWarning() << "[SilverBrain] Failed to init MTP:" << e.what();
-      spec = nullptr;
-      if (spec_init)
-        spec_init.reset();
-    }
-  } else {
-    qDebug() << "[SilverBrain] No MTP detected (neither built-in nor "
-                "external). Running in standard mode.";
-    currentMtpPath = "";
-  }
+  initSpeculative(mtpPath);
 
   // Сохраняем текущие пути в переменные класса (если они у вас есть)
   currentModelPath = modelPath;
@@ -1290,6 +1306,9 @@ void LlamaWorker::unload() {
     common_speculative_free(spec);
     spec = nullptr;
   }
+  if (spec_init) {
+    spec_init.reset();   // draft-модель/контекст не переживают выгрузку
+  }
 
   // 5. Сбрасываем внутренние переменные состояния
   currentModelPath = "";
@@ -1298,6 +1317,8 @@ void LlamaWorker::unload() {
 
   emit modelUnloaded(); // Сигнал в QML, что можно обновить UI (например, скрыть
                         // кнопку "Загрузить изображение")
+  emit mtpAvailableChanged(false);
+                      
 }
 
 bool LlamaWorker::processImagePrompt(
@@ -1660,7 +1681,15 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
   ++nGen;
   const bool eog = llama_vocab_is_eog(vocab, tok);
   if (eog) {
-    fprintf(stderr, "[Generation] EOG token=%d, nGen=%d\n", tok, nGen);
+//    fprintf(stderr, "[Generation] EOG token=%d, nGen=%d\n", tok, nGen);
+    qDebug() << "[Generation] EOG:"
+             << "nGen =" << nGen
+             << "think =" << think
+             << "full length =" << full.size()
+             << "pending length =" << pending.size();
+
+    qDebug() << "[Generation] Full output:"
+             << QString::fromStdString(full);
   }
   return eog;
 }
@@ -1727,17 +1756,17 @@ void LlamaWorker::clearHistory() {
       llama_memory_clear(llama_get_memory(context), true);
   }
 
-  if (spec_init && spec_init->context()) {
-      llama_memory_clear(
-          llama_get_memory(spec_init->context()), true);
-  }
-
   if (sampler) {
       common_sampler_reset(sampler);
   }
 
   if (spec) {
-    common_speculative_reset(spec);
+     common_speculative_reset(spec);
+  }
+
+  if (spec_init && spec_init->context()) {
+      llama_memory_clear(
+          llama_get_memory(spec_init->context()), true);
   }
 }
 
@@ -1796,8 +1825,29 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
               emit loadingChanged();
             }
           });
+  connect(m_worker, &LlamaWorker::mtpAvailableChanged, this,
+          [this](bool available) {
+            if (m_mtpAvailable != available) {
+              m_mtpAvailable = available;
+              emit mtpAvailableChanged();
+            }
+          });
+  connect(m_worker, &LlamaWorker::mtpEnabledChanged, this,
+          [this](bool enabled) {
+            if (m_mtpEnabled != enabled) {
+              m_mtpEnabled = enabled;
+              emit mtpEnabledChanged();
+            }
+          });
+  connect(this, &LlamaEngine::mtpEnabledRequested, m_worker,
+          &LlamaWorker::setMtpEnabled, Qt::QueuedConnection);
+        
 
   m_thread.start();
+}
+
+void LlamaEngine::setMtpEnabled(bool on) {
+  emit mtpEnabledRequested(on);
 }
 
 LlamaEngine::~LlamaEngine() {

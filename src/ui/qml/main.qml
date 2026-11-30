@@ -61,6 +61,21 @@ ApplicationWindow {
                 }
             }
 
+            Switch {
+                id: mtpToggle
+                Layout.alignment: Qt.AlignVCenter
+                enabled: silverBrain.mtpAvailable && !silverBrain.busy
+                checked: silverBrain.mtpEnabled
+                onToggled: silverBrain.setMtpEnabled(checked)
+                text: silverBrain.mtpAvailable
+                    ? qsTr("MTP %1").arg(silverBrain.mtpEnabled ? qsTr("ON") : qsTr("OFF"))
+                    : qsTr("MTP not available")
+                ToolTip.visible: hovered
+                ToolTip.text: silverBrain.mtpAvailable
+                    ? qsTr("Speculative decoding. Speeds up predictable text (code), may slow down on chaotic")
+                    : qsTr("This model has no MTP")
+            }
+
             Label { text: "Context size"; color: "#26251f" }
             SpinBox {
                 id: ctxSpin
@@ -498,7 +513,7 @@ ApplicationWindow {
         }
 
         function onModelLoaded(ok, error) {
-            statusLabel.text = ok ? "Model loaded" : ("Ошибка: " + error)
+            statusLabel.text = ok ? "Model loaded" : ("Error: " + error)
         }
         function onTokenReceived(piece) {
             // Дописываем в последнее сообщение (пустое, созданное в sendMessage)

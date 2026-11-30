@@ -49,6 +49,10 @@ SilverBrainEngine::SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
           &SilverBrainEngine::statsAppended);
   connect(m_llm, &LlamaEngine::historySaved, this,
           &SilverBrainEngine::historySaved);
+  connect(m_llm, &LlamaEngine::mtpAvailableChanged,
+        this,    &SilverBrainEngine::mtpAvailableChanged);
+  connect(m_llm, &LlamaEngine::mtpEnabledChanged,
+        this,    &SilverBrainEngine::mtpEnabledChanged);
 
   // Indexer
   m_indexer = new CodeIndexer(m_emb);

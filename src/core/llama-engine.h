@@ -43,10 +43,6 @@ public:
 
 public slots:
   Q_INVOKABLE void clearHistory();
-  //  {
-  //   history.clear();
-  //   channelHold.clear();
-  // }
 
   bool saveHistory(const QString &path);
   bool loadHistory(const QString &path);
@@ -55,6 +51,7 @@ public slots:
   void generateAsync(const QString &prompt, const QString &imagePath,
                      float temperature, float repeatPenalty,
                      float presencePenalty, float frequencyPenalty);
+  void setMtpEnabled(bool on);                   
 
 signals:
   void modelLoaded(bool ok, const QString &error);
@@ -71,6 +68,8 @@ signals:
   void historySaved(bool ok);
   void historyRestored(const QVariantList &messages);
   void tokensGenerated(int count);
+  void mtpAvailableChanged(bool available);
+  void mtpEnabledChanged(bool enabled);
 
 private:
   bool ensureLoaded();
@@ -142,6 +141,14 @@ private:
   // Спекулятивная декодировка: хранит состояние между вызовами generateAsync()
   struct common_speculative *spec = nullptr;
   common_speculative_init_result_ptr spec_init;
+
+  // Выделение MTP-блока из load(): один и тот же код работает
+  // и при загрузке модели, и при повторном включении с кнопки
+  void initSpeculative(const QString &mtpPath);
+
+  // Состояние, нужное для повторной инициализации без перечитывания GGUF
+  bool m_hasBuiltInMTP = false;
+  QString m_mtpDraftPath;  
 };
 
 // ---------------------------------------------------------------------------
@@ -167,6 +174,9 @@ class LlamaEngine : public QObject {
                  mmprojPathChanged)
   Q_PROPERTY(QString imagePath READ imagePath WRITE setImagePath NOTIFY
                  imagePathChanged)
+  
+  Q_PROPERTY(bool mtpAvailable READ mtpAvailable NOTIFY mtpAvailableChanged)
+  Q_PROPERTY(bool mtpEnabled READ mtpEnabled NOTIFY mtpEnabledChanged)               
 
 public:
   explicit LlamaEngine(QObject *parent = nullptr);
@@ -180,6 +190,7 @@ public:
   Q_INVOKABLE QString readFile(const QString &path);
   Q_INVOKABLE void saveHistoryAs(const QUrl &url);
   Q_INVOKABLE void loadHistoryFrom(const QUrl &url);
+  Q_INVOKABLE void setMtpEnabled(bool on);
 
   bool busy() const { return m_busy; }
   bool loading() const { return m_loading; }
@@ -191,6 +202,11 @@ public:
   qreal frequencyPenalty() const { return m_frequencyPenalty; }
   QString mmprojPath() const { return m_mmprojPath; }
   QString imagePath() const { return m_imagePath; }
+
+      // Есть ли в загруженном GGUF MTP-голова (напр. qwen35.nextn_count)
+  bool mtpAvailable() const { return m_mtpAvailable; }
+  // Включён ли MTP-режим прямо сейчас
+  bool mtpEnabled()  const { return m_mtpEnabled; }
 
   void setContextSize(int v) {
     if (v != m_contextSize) {
@@ -272,6 +288,10 @@ signals:
   void mmprojPathChanged();
   void imagePathChanged();
 
+  void mtpAvailableChanged();
+  void mtpEnabledChanged();  
+  void mtpEnabledRequested(bool on); // внутренний: уводит команду в поток
+
 private slots:
   void onWorkFinished(); // снимает busy по завершении любой операции
   void setLoadProgress(float progress);
@@ -289,4 +309,10 @@ private:
   qreal m_frequencyPenalty = 0.0;
   QString m_mmprojPath;
   QString m_imagePath;
+
+  void detectMtp();          // вызывать после загрузки модели
+  void applyMtpState();      // создаёт/убивает спекулятор по флагу
+
+  bool m_mtpAvailable = false;
+  bool m_mtpEnabled   = false;
 };
