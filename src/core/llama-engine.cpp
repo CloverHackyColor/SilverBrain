@@ -645,6 +645,7 @@ void LlamaWorker::initSpeculative(SpecMode mode, const QString &mtpPath) {
 
       spec = common_speculative_init(spec_params.speculative, 1);
       if (spec) {
+        m_activeMode = mode;
         qDebug() << "[SilverBrain]"
                  << (mode == SpecMode::Mtp
                          ? "MTP speculative decoding initialized"
@@ -671,9 +672,12 @@ void LlamaWorker::initSpeculative(SpecMode mode, const QString &mtpPath) {
 }
 
 void LlamaWorker::setSpeculationMode(int mode) {
-  const SpecMode m = static_cast<SpecMode>(mode);
-  m_requestedMode = m;
+  m_requestedMode = static_cast<SpecMode>(mode);
 
+  if (!model) {           // модель ещё не загружена — просто запоминаем выбор
+    emit specModeActiveChanged(mode);
+    return;
+  }
   // Сносим текущий спекулятор любого типа. Дёшево: MTP пересоздаётся
   // без перечитывания GGUF, у ngram состояния почти нет.
   if (spec) {
@@ -685,12 +689,12 @@ void LlamaWorker::setSpeculationMode(int mode) {
   }
   //currentMtpPath = "";
 
-  if (m == SpecMode::Off) {
+  if (m_requestedMode == SpecMode::Off) {
     qDebug() << "[SilverBrain] Speculation disabled by user";
     emit specModeActiveChanged(0);
     return;
   }
-  initSpeculative(m, m == SpecMode::Mtp ? m_mtpDraftPath : QString());
+  initSpeculative(m_requestedMode, m_mtpDraftPath);
 }
 
 
@@ -802,9 +806,20 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
 
   // Доступность MTP — свойство модели: встроенная голова или внешний draft
   emit mtpAvailableChanged(m_hasBuiltInMTP || !mtpPath.isEmpty());
-  // По умолчанию — MTP, если голова есть; иначе обычный режим.
-  // ngram-simple включается вручную из интерфейса.
-  initSpeculative(SpecMode::Mtp, mtpPath);
+
+  // Автовключение: пользователь ещё ничего не выбирал (Off), а MTP есть —
+  // включаем MTP. Явный выбор «N-gram» или «Off» перезагрузкой не сбивается.
+  if (m_requestedMode == SpecMode::Off &&
+      (m_hasBuiltInMTP || !mtpPath.isEmpty())) {
+    m_requestedMode = SpecMode::Mtp;
+    qDebug() << "[SilverBrain] MTP detected — enabled by default";
+  } else if (m_requestedMode == SpecMode::Mtp && !m_hasBuiltInMTP && mtpPath.isEmpty()) {
+        m_requestedMode = SpecMode::Off;
+    qDebug() << "[SilverBrain] MTP not detected";
+  }
+  emit specRequestedChanged(static_cast<int>(m_requestedMode));
+ 
+  initSpeculative(m_requestedMode, mtpPath); // Применяем РЕЖИМ, выбранный в комбобоксе
 
   // Сохраняем текущие пути в переменные класса (если они у вас есть)
   currentModelPath = modelPath;
@@ -985,7 +1000,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
   if (spec) {
     // --- ВЕТКА SPECULATIVE DECODING ---
     qDebug() << "[SilverBrain] Using speculative decoding, mode ="
-             << (m_requestedMode == SpecMode::Mtp ? "MTP" : "ngram-simple");
+             << (m_activeMode == SpecMode::Mtp ? "MTP" : "ngram-simple");
 
     if (prompt_tokens.empty()) {
       emit generationError(
@@ -1053,7 +1068,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
           return;
       }
   //    qDebug() << "[MTP] after target decode, before MTP process";
-      if (!common_speculative_process(spec, batch_tgt)) {
+      if (spec_init && !common_speculative_process(spec, batch_tgt)) {
           emit generationError(
               QStringLiteral("Speculative batch processing failed"));
           return;
@@ -1135,7 +1150,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       auto * mem_tgt = llama_get_memory(context);
       llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1);
       if (spec_init) {   // draft-KV откатываем только в MTP-режиме
-        auto * mem_dft = llama_get_memory(spec_init->context());
+        auto * mem_dft = spec_init ? llama_get_memory(spec_init->context()) : nullptr;;
         llama_memory_seq_rm(mem_dft, seq_id, n_past, -1);
       }
 
@@ -1865,6 +1880,14 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
           });
   connect(this, &LlamaEngine::speculationRequested, m_worker,
           &LlamaWorker::setSpeculationMode, Qt::QueuedConnection);
+  connect(m_worker, &LlamaWorker::specRequestedChanged, this,
+          [this](int mode) {
+            if (m_speculationMode != mode) {
+              m_speculationMode = mode;
+              emit speculationModeChanged();
+            }
+          });
+        
       
 
   m_thread.start();
