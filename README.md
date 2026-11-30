@@ -1,12 +1,12 @@
 # SilverBrain
-This is crossplatform graphical frontend for llama.cpp. Our fork https://github.com/CloverHackyColor/llama.cpp is used, but master branch is not good, use silver branch.
+This is crossplatform graphical frontend for llama.cpp. Our fork https://github.com/CloverHackyColor/llama.cpp is used, but master branch is not good, use silver-upstream-clean branch.
 
 ## Download
 git clone --recurse-submodule https://github.com/CloverHackyColor/SilverBrain.git
 
 cd third_party/llama.cpp
 
-git checkout silver
+git checkout silver-upstream-clean
 
 git pull
 cd ../..
