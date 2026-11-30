@@ -37,7 +37,11 @@ class SilverBrainEngine : public QObject {
   Q_PROPERTY(float indexProgress READ indexProgress NOTIFY indexProgressChanged)
   Q_PROPERTY(QString indexingStatus READ indexingStatus NOTIFY indexingStatusChanged)
   Q_PROPERTY(bool mtpAvailable READ mtpAvailable NOTIFY mtpAvailableChanged)
-  Q_PROPERTY(bool mtpEnabled   READ mtpEnabled   NOTIFY mtpEnabledChanged)
+  // Q_PROPERTY(bool mtpEnabled   READ mtpEnabled   NOTIFY mtpEnabledChanged)
+  Q_PROPERTY(int speculationMode READ speculationMode WRITE setSpeculationMode
+                 NOTIFY speculationModeChanged)
+  Q_PROPERTY(int specActive READ specActive NOTIFY specActiveChanged)
+
 
 public:
   explicit SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
@@ -55,7 +59,7 @@ public:
     m_llm->loadHistoryFrom(url);
   }
   Q_INVOKABLE void ask(const QString &prompt);
-  Q_INVOKABLE void setMtpEnabled(bool on) { m_llm->setMtpEnabled(on); }
+  //Q_INVOKABLE void setMtpEnabled(bool on) { m_llm->setMtpEnabled(on); }
 
   // Управление индексом
   Q_INVOKABLE void buildIndex();
@@ -91,7 +95,11 @@ public:
   void setImagePath(const QString &v) { m_llm->setImagePath(v); }
 
   bool mtpAvailable() const { return m_llm->mtpAvailable(); }
-  bool mtpEnabled()   const { return m_llm->mtpEnabled(); }
+  //bool mtpEnabled()   const { return m_llm->mtpEnabled(); }
+  int speculationMode() const { return m_llm->speculationMode(); }
+  int specActive() const { return m_llm->specActive(); }
+  Q_INVOKABLE void setSpeculationMode(int mode) { m_llm->setSpeculationMode(mode); }
+
 
 signals:
   // Проксирование сигналов LlamaEngine
@@ -118,7 +126,9 @@ signals:
   void historySaved(bool ok);
 
   void mtpAvailableChanged();
-  void mtpEnabledChanged();
+  // void mtpEnabledChanged();
+  void speculationModeChanged();
+  void specActiveChanged();
 
   // Свои сигналы
   void projectPathChanged();

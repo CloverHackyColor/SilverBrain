@@ -596,91 +596,103 @@ QString LlamaWorker::stripChannels(const QString &incoming) {
     return out;
 }
 
-void LlamaWorker::initSpeculative(const QString &mtpPath) {
-  const bool hasBuiltIn = m_hasBuiltInMTP;
-
-  if (!hasBuiltIn && mtpPath.isEmpty()) {
+void LlamaWorker::initSpeculative(SpecMode mode, const QString &mtpPath) {
+  if (mode == SpecMode::Mtp && !m_hasBuiltInMTP && mtpPath.isEmpty()) {
     qDebug() << "[SilverBrain] No MTP detected (neither built-in nor "
-                "external). Running in standard mode.";
-    currentMtpPath = "";
-    emit mtpAvailableChanged(false); 
-    emit mtpEnabledChanged(false);
+                "external).";
+    emit specModeActiveChanged(0);
     return;
-  }
-
-  if (hasBuiltIn) {
-    qDebug() << "[SilverBrain] Model has built-in MTP (nextn_predict_layers "
-                "> 0). Enabling speculative decoding.";
-  } else {
-    qDebug() << "[SilverBrain] Autodetect: found external MTP draft:"
-             << mtpPath;
   }
 
   common_params spec_params;
   spec_params.model.path = currentModelPath.toStdString();
-  spec_params.speculative.types = {COMMON_SPECULATIVE_TYPE_DRAFT_MTP};
-  spec_params.speculative.draft.n_max = 5;
   spec_params.speculative.draft.probabilistic = true;
 
-  if (!mtpPath.isEmpty())
-    spec_params.speculative.draft.mparams.path = mtpPath.toStdString();
+  if (mode == SpecMode::Mtp) {
+    if (m_hasBuiltInMTP) {
+      qDebug() << "[SilverBrain] Model has built-in MTP "
+                  "(nextn_predict_layers > 0).";
+    } else {
+      qDebug() << "[SilverBrain] Autodetect: found external MTP draft:"
+               << mtpPath;
+    }
+    spec_params.speculative.types = {COMMON_SPECULATIVE_TYPE_DRAFT_MTP};
+    spec_params.speculative.draft.n_max = 5;
+    if (!mtpPath.isEmpty())
+      spec_params.speculative.draft.mparams.path = mtpPath.toStdString();
+  } else {
+    // ngram-simple: черновик строится по совпадениям n-грамм в истории
+    // токенов. Никакой draft-модели и draft-контекста не нужно.
+    qDebug() << "[SilverBrain] Initializing ngram-simple speculative "
+                "decoding (size_n=12, size_m=48, min_hits=1, n_max=64)";
+    spec_params.speculative.types = {COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE};
+    spec_params.speculative.ngram_simple.size_n = 12;  // длина lookup n-грамма
+    spec_params.speculative.ngram_simple.size_m = 48;  // длина черновика
+    spec_params.speculative.ngram_simple.min_hits = 1;
+    spec_params.speculative.draft.n_max = 64; // в docs для ngram рекомендуют до 64
+  }
 
   try {
     spec_init = common_speculative_init_from_params(spec_params, model, context);
-    if (spec_init) {
+    // Для MTP draft-контекст обязателен. Для ngram его нет вовсе:
+    // spec_init может остаться пустым — это норма, а не ошибка.
+    if (mode == SpecMode::Mtp && !spec_init) {
+      qWarning() << "[SilverBrain] common_speculative_init_from_params failed";
+    } else {
       spec_params.speculative.draft.ctx_tgt = context;
-      spec_params.speculative.draft.ctx_dft = spec_init->context();
+      if (spec_init)
+        spec_params.speculative.draft.ctx_dft = spec_init->context();
+
       spec = common_speculative_init(spec_params.speculative, 1);
       if (spec) {
-        qDebug() << "[SilverBrain] MTP speculative decoding initialized";
-        currentMtpPath = hasBuiltIn ? QStringLiteral("(built-in)") : mtpPath;
-        emit mtpAvailableChanged(true); 
-        emit mtpEnabledChanged(true);
+        qDebug() << "[SilverBrain]"
+                 << (mode == SpecMode::Mtp
+                         ? "MTP speculative decoding initialized"
+                         : "ngram-simple speculative decoding initialized");
+        // currentMtpPath =
+        //     (mode == SpecMode::Mtp)
+        //         ? (m_hasBuiltInMTP ? QStringLiteral("(built-in)") : mtpPath)
+        //         : QStringLiteral("(ngram-simple)");
+        emit specModeActiveChanged(static_cast<int>(mode));
         return;
       }
       qWarning() << "[SilverBrain] common_speculative_init returned nullptr";
       spec_init.reset();
       spec = nullptr;
-    } else {
-      qWarning() << "[SilverBrain] common_speculative_init_from_params failed";
     }
   } catch (const std::exception &e) {
-    qWarning() << "[SilverBrain] Failed to init MTP:" << e.what();
+    qWarning() << "[SilverBrain] Failed to init speculation:" << e.what();
     spec = nullptr;
     if (spec_init)
       spec_init.reset();
   }
 
-  currentMtpPath = "";
-  emit mtpEnabledChanged(false);
+  emit specModeActiveChanged(0);
 }
 
-void LlamaWorker::setMtpEnabled(bool on) {
-  if (on) {
-    if (spec) {
-      emit mtpEnabledChanged(true);
-      return;
-    }
-    if (!m_hasBuiltInMTP && m_mtpDraftPath.isEmpty()) {
-      emit mtpEnabledChanged(false);
-      return;
-    }
-    initSpeculative(m_mtpDraftPath);
-    return;
-  }
+void LlamaWorker::setSpeculationMode(int mode) {
+  const SpecMode m = static_cast<SpecMode>(mode);
+  m_requestedMode = m;
 
-  if (!spec) {
-    emit mtpEnabledChanged(false);
+  // Сносим текущий спекулятор любого типа. Дёшево: MTP пересоздаётся
+  // без перечитывания GGUF, у ngram состояния почти нет.
+  if (spec) {
+    common_speculative_free(spec);
+    spec = nullptr;
+  }
+  if (spec_init) {
+    spec_init.reset();
+  }
+  //currentMtpPath = "";
+
+  if (m == SpecMode::Off) {
+    qDebug() << "[SilverBrain] Speculation disabled by user";
+    emit specModeActiveChanged(0);
     return;
   }
-  common_speculative_free(spec);
-  spec = nullptr;
-  if (spec_init)
-    spec_init.reset();          // освобождает draft-контекст и его KV-кэш
-  currentMtpPath = "";
-  qDebug() << "[SilverBrain] MTP disabled: speculative context released";
-  emit mtpEnabledChanged(false);
+  initSpeculative(m, m == SpecMode::Mtp ? m_mtpDraftPath : QString());
 }
+
 
 bool LlamaWorker::ensureLoaded() {
   if (model && context)
@@ -732,7 +744,7 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
   ctxParams.n_ctx = static_cast<uint32_t>(nCtx);
   ctxParams.n_batch = 512;
 
-  ctxParams.n_rs_seq = 5;  // MTP: rollback up to 5 speculative tokens
+  ctxParams.n_rs_seq = 64;  // MTP: rollback up to 5 speculative tokens, ngram до 48–64
 
   context = llama_init_from_model(model, ctxParams);
   //..qDebug() << "[MTP] target n_rs_seq =" << llama_n_rs_seq(context);
@@ -788,12 +800,16 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
     mtpPath = MtpAutoDetect::findDraft(modelPath);
   m_mtpDraftPath = mtpPath;
 
-  initSpeculative(mtpPath);
+  // Доступность MTP — свойство модели: встроенная голова или внешний draft
+  emit mtpAvailableChanged(m_hasBuiltInMTP || !mtpPath.isEmpty());
+  // По умолчанию — MTP, если голова есть; иначе обычный режим.
+  // ngram-simple включается вручную из интерфейса.
+  initSpeculative(SpecMode::Mtp, mtpPath);
 
   // Сохраняем текущие пути в переменные класса (если они у вас есть)
   currentModelPath = modelPath;
   currentMmprojPath = mmprojPath;
-  currentMtpPath = mtpPath;
+  //currentMtpPath = mtpPath;
 
   emit modelLoaded(true, {});
 }
@@ -968,7 +984,8 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
 
   if (spec) {
     // --- ВЕТКА SPECULATIVE DECODING ---
-    qDebug() << "[SilverBrain] Using speculative decoding with MTP";
+    qDebug() << "[SilverBrain] Using speculative decoding, mode ="
+             << (m_requestedMode == SpecMode::Mtp ? "MTP" : "ngram-simple");
 
     if (prompt_tokens.empty()) {
       emit generationError(
@@ -989,13 +1006,19 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       common_speculative_get_draft_params(spec, seq_id) = {
           true, n_draft_max, n_past, id_last, &prompt_tokens, &draft};
 
-      
-        auto * mem_dft = llama_get_memory(spec_init->context());
-
-        const llama_pos dft_pos_max_before =
+      llama_pos dft_pos_max_before = 0;
+      llama_memory_t mem_dft = nullptr;
+      if (spec_init) {   // только MTP имеет draft-контекст
+        mem_dft = llama_get_memory(spec_init->context());
+        dft_pos_max_before =
             llama_memory_seq_pos_max(mem_dft, seq_id);
-
         common_speculative_draft(spec);
+        if (dft_pos_max_before >= 0) {
+          llama_memory_seq_rm(mem_dft, seq_id, dft_pos_max_before + 1, -1);
+        }
+      } else {
+        common_speculative_draft(spec);   // ngram: черновик без draft-KV
+      }
       
       // Restore draft KV to the state before draft generation.
       // The speculative process will populate it from target verification.
@@ -1110,23 +1133,16 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       draft.clear();
       // Удаляем из KV cache отвергнутые токены.
       auto * mem_tgt = llama_get_memory(context);
-      mem_dft = llama_get_memory(spec_init->context());
-
-      bool removed_tgt = llama_memory_seq_rm(
-          mem_tgt, seq_id, n_past, -1
-      );
-
-      bool removed_dft = llama_memory_seq_rm(
-          mem_dft, seq_id, n_past, -1
-      );
-
-      {
+      llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1);
+      if (spec_init) {   // draft-KV откатываем только в MTP-режиме
         auto * mem_dft = llama_get_memory(spec_init->context());
-
-        emitGenerationStats(nGen, genStart);
+        llama_memory_seq_rm(mem_dft, seq_id, n_past, -1);
       }
-        if (finish_requested)
-          break;
+
+      emitGenerationStats(nGen, genStart);
+      
+      if (finish_requested)
+        break;
     } // while (nGen < kMaxNewTokens
 
 
@@ -1313,12 +1329,12 @@ void LlamaWorker::unload() {
   // 5. Сбрасываем внутренние переменные состояния
   currentModelPath = "";
   currentMmprojPath = "";
-  currentMtpPath = "";
+  //currentMtpPath = "";
 
   emit modelUnloaded(); // Сигнал в QML, что можно обновить UI (например, скрыть
                         // кнопку "Загрузить изображение")
   emit mtpAvailableChanged(false);
-                      
+  emit specModeActiveChanged(0);                   
 }
 
 bool LlamaWorker::processImagePrompt(
@@ -1575,8 +1591,8 @@ bool LlamaWorker::processTextPrompt(
                 return false;
             }
 
-            // Затем соответствующая часть для MTP.
-            if (!common_speculative_process(spec, batch_prompt)) {
+            // Затем соответствующая часть для MTP. (у ngram draft-контекста нет).
+            if (spec_init && !common_speculative_process(spec, batch_prompt)) {
                 emit generationError(
                     QStringLiteral("Failed to process speculative prompt"));
                 return false;
@@ -1832,23 +1848,31 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
               emit mtpAvailableChanged();
             }
           });
-  connect(m_worker, &LlamaWorker::mtpEnabledChanged, this,
-          [this](bool enabled) {
-            if (m_mtpEnabled != enabled) {
-              m_mtpEnabled = enabled;
-              emit mtpEnabledChanged();
+  // connect(m_worker, &LlamaWorker::mtpEnabledChanged, this,
+  //         [this](bool enabled) {
+  //           if (m_mtpEnabled != enabled) {
+  //             m_mtpEnabled = enabled;
+  //             emit mtpEnabledChanged();
+  //           }
+  //         });
+
+  connect(m_worker, &LlamaWorker::specModeActiveChanged, this,
+          [this](int mode) {
+            if (m_specActive != mode) {
+              m_specActive = mode;
+              emit specActiveChanged();
             }
           });
-  connect(this, &LlamaEngine::mtpEnabledRequested, m_worker,
-          &LlamaWorker::setMtpEnabled, Qt::QueuedConnection);
-        
+  connect(this, &LlamaEngine::speculationRequested, m_worker,
+          &LlamaWorker::setSpeculationMode, Qt::QueuedConnection);
+      
 
   m_thread.start();
 }
 
-void LlamaEngine::setMtpEnabled(bool on) {
-  emit mtpEnabledRequested(on);
-}
+// void LlamaEngine::setMtpEnabled(bool on) {
+//   emit mtpEnabledRequested(on);
+// }
 
 LlamaEngine::~LlamaEngine() {
   m_thread.quit();
@@ -1937,5 +1961,13 @@ void LlamaEngine::loadHistoryFrom(const QUrl &url) {
   const QString path = url.toLocalFile();
   if (!path.isEmpty())
     emit loadHistoryRequested(path);
+}
+
+void LlamaEngine::setSpeculationMode(int mode) {
+  if (mode < 0 || mode > 2 || mode == m_speculationMode)
+    return;
+  m_speculationMode = mode;
+  emit speculationModeChanged();
+  emit speculationRequested(mode);
 }
 

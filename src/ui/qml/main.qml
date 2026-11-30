@@ -61,19 +61,22 @@ ApplicationWindow {
                 }
             }
 
-            Switch {
-                id: mtpToggle
-                Layout.alignment: Qt.AlignVCenter
-                enabled: silverBrain.mtpAvailable && !silverBrain.busy
-                checked: silverBrain.mtpEnabled
-                onToggled: silverBrain.setMtpEnabled(checked)
-                text: silverBrain.mtpAvailable
-                    ? qsTr("MTP %1").arg(silverBrain.mtpEnabled ? qsTr("ON") : qsTr("OFF"))
-                    : qsTr("MTP not available")
-                ToolTip.visible: hovered
-                ToolTip.text: silverBrain.mtpAvailable
-                    ? qsTr("Speculative decoding. Speeds up predictable text (code), may slow down on chaotic")
-                    : qsTr("This model has no MTP")
+            Label { text: "Speculation"; color: "#26251f" }
+            ComboBox {
+                id: specModeBox
+                Layout.fillWidth: true
+                enabled: !silverBrain.busy && !silverBrain.loading
+                model: ["Off", "MTP", "N-gram"]
+                currentIndex: silverBrain.speculationMode
+                onActivated: silverBrain.speculationMode = index
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: silverBrain.speculationMode === 1 && !silverBrain.mtpAvailable
+                text: "This model has no MTP — N-gram still works"
+                color: "#8a6d3b"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
             }
 
             Label { text: "Context size"; color: "#26251f" }

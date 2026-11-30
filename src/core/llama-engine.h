@@ -51,7 +51,8 @@ public slots:
   void generateAsync(const QString &prompt, const QString &imagePath,
                      float temperature, float repeatPenalty,
                      float presencePenalty, float frequencyPenalty);
-  void setMtpEnabled(bool on);                   
+  //void setMtpEnabled(bool on);  
+  void setSpeculationMode(int mode);   // 0 = off, 1 = MTP, 2 = ngram-simple               
 
 signals:
   void modelLoaded(bool ok, const QString &error);
@@ -69,7 +70,8 @@ signals:
   void historyRestored(const QVariantList &messages);
   void tokensGenerated(int count);
   void mtpAvailableChanged(bool available);
-  void mtpEnabledChanged(bool enabled);
+  //void mtpEnabledChanged(bool enabled);
+  void specModeActiveChanged(int mode); // фактически активный режим после применения
 
 private:
   bool ensureLoaded();
@@ -120,7 +122,7 @@ private:
 
   QString currentModelPath;
   QString currentMmprojPath;
-  QString currentMtpPath;
+  //QString currentMtpPath;
 
   std::string channelHold;
   bool insideChannel = false;
@@ -146,9 +148,15 @@ private:
   // и при загрузке модели, и при повторном включении с кнопки
   void initSpeculative(const QString &mtpPath);
 
+  enum class SpecMode : int { Off = 0, Mtp = 1, NgramSimple = 2 };
   // Состояние, нужное для повторной инициализации без перечитывания GGUF
+    // Один и тот же метод теперь обслуживает оба режима
+  void initSpeculative(SpecMode mode, const QString &mtpPath);
+  SpecMode m_requestedMode = SpecMode::Off; // выбранный в UI режим
   bool m_hasBuiltInMTP = false;
   QString m_mtpDraftPath;  
+
+
 };
 
 // ---------------------------------------------------------------------------
@@ -176,7 +184,10 @@ class LlamaEngine : public QObject {
                  imagePathChanged)
   
   Q_PROPERTY(bool mtpAvailable READ mtpAvailable NOTIFY mtpAvailableChanged)
-  Q_PROPERTY(bool mtpEnabled READ mtpEnabled NOTIFY mtpEnabledChanged)               
+  //Q_PROPERTY(bool mtpEnabled READ mtpEnabled NOTIFY mtpEnabledChanged)     
+  Q_PROPERTY(int speculationMode READ speculationMode WRITE setSpeculationMode
+               NOTIFY speculationModeChanged)
+  Q_PROPERTY(int specActive READ specActive NOTIFY specActiveChanged)          
 
 public:
   explicit LlamaEngine(QObject *parent = nullptr);
@@ -190,7 +201,8 @@ public:
   Q_INVOKABLE QString readFile(const QString &path);
   Q_INVOKABLE void saveHistoryAs(const QUrl &url);
   Q_INVOKABLE void loadHistoryFrom(const QUrl &url);
-  Q_INVOKABLE void setMtpEnabled(bool on);
+  //Q_INVOKABLE void setMtpEnabled(bool on);
+  Q_INVOKABLE void setSpeculationMode(int mode);
 
   bool busy() const { return m_busy; }
   bool loading() const { return m_loading; }
@@ -206,7 +218,9 @@ public:
       // Есть ли в загруженном GGUF MTP-голова (напр. qwen35.nextn_count)
   bool mtpAvailable() const { return m_mtpAvailable; }
   // Включён ли MTP-режим прямо сейчас
-  bool mtpEnabled()  const { return m_mtpEnabled; }
+  //bool mtpEnabled()  const { return m_mtpEnabled; }
+  int speculationMode() const { return m_speculationMode; }
+  int specActive() const { return m_specActive; }
 
   void setContextSize(int v) {
     if (v != m_contextSize) {
@@ -289,8 +303,11 @@ signals:
   void imagePathChanged();
 
   void mtpAvailableChanged();
-  void mtpEnabledChanged();  
-  void mtpEnabledRequested(bool on); // внутренний: уводит команду в поток
+  //void mtpEnabledChanged();  
+  //void mtpEnabledRequested(bool on); // внутренний: уводит команду в поток
+  void speculationModeChanged();
+  void specActiveChanged();
+  void speculationRequested(int mode); // внутренний: уводит команду в поток
 
 private slots:
   void onWorkFinished(); // снимает busy по завершении любой операции
@@ -314,5 +331,7 @@ private:
   void applyMtpState();      // создаёт/убивает спекулятор по флагу
 
   bool m_mtpAvailable = false;
-  bool m_mtpEnabled   = false;
+  //bool m_mtpEnabled   = false;
+  int m_speculationMode = 0;
+  int m_specActive = 0;
 };
