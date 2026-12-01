@@ -999,9 +999,10 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     int n_past = static_cast<int>(prompt_tokens.size());
     bool finish_requested = false;
     while (nGen < kMaxNewTokens && !stopRequested.load()) {
+      const int32_t rsBudget = llama_n_rs_seq(context) - 2;
       int n_draft_max = std::max(
-          std::min(nCtx - n_past - 2, kMaxNewTokens - nGen - 1),
-          0
+          std::min({nCtx - n_past - 2, kMaxNewTokens - nGen - 1,
+          rsBudget}), 0
       );
       common_speculative_get_draft_params(spec, seq_id) = {
           true, n_draft_max, n_past, id_last, &prompt_tokens, &draft};
@@ -1010,26 +1011,37 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       llama_memory_t mem_dft = nullptr;
       if (spec_init) {   // только MTP имеет draft-контекст
         mem_dft = llama_get_memory(spec_init->context());
-        dft_pos_max_before =
-            llama_memory_seq_pos_max(mem_dft, seq_id);
-        common_speculative_draft(spec);
-        if (dft_pos_max_before >= 0) {
-          llama_memory_seq_rm(mem_dft, seq_id, dft_pos_max_before + 1, -1);
-        }
-      } else {
-        common_speculative_draft(spec);   // ngram: черновик без draft-KV
+        dft_pos_max_before = llama_memory_seq_pos_max(mem_dft, seq_id);
       }
+      common_speculative_draft(spec);
+      // Откатываем draft-KV к состоянию до генерации черновика —
+      // верификация заполнит его заново по принятым токенам.
+      if (spec_init && dft_pos_max_before >= 0) {
+        llama_memory_seq_rm(mem_dft, seq_id, dft_pos_max_before + 1, -1);
+      }
+
+      // if (spec_init) {   // только MTP имеет draft-контекст
+      //   mem_dft = llama_get_memory(spec_init->context());
+      //   dft_pos_max_before =
+      //       llama_memory_seq_pos_max(mem_dft, seq_id);
+      //   common_speculative_draft(spec);
+      //   if (dft_pos_max_before >= 0) {
+      //     llama_memory_seq_rm(mem_dft, seq_id, dft_pos_max_before + 1, -1);
+      //   }
+      // } else {
+      //   common_speculative_draft(spec);   // ngram: черновик без draft-KV
+      // }
       
-      // Restore draft KV to the state before draft generation.
-      // The speculative process will populate it from target verification.
-      if (dft_pos_max_before >= 0) {
-          const bool removed = llama_memory_seq_rm(
-              mem_dft,
-              seq_id,
-              dft_pos_max_before + 1,
-              -1
-          );
-      }
+      // // Restore draft KV to the state before draft generation.
+      // // The speculative process will populate it from target verification.
+      // if (dft_pos_max_before >= 0) {
+      //     const bool removed = llama_memory_seq_rm(
+      //         mem_dft,
+      //         seq_id,
+      //         dft_pos_max_before + 1,
+      //         -1
+      //     );
+      // }
       // Верификация драфта
       common_batch batch_tgt(context);
 
@@ -1130,14 +1142,33 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       // Учитываем только принятые draft-токены.
       n_past += static_cast<int>(accepted_ids.size()) - 1;
 
+      //draft.clear();
+      // // Удаляем из KV cache отвергнутые токены.
+      // auto * mem_tgt = llama_get_memory(context);
+      // llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1);
+      // if (spec_init) {   // draft-KV откатываем только в MTP-режиме
+      //   auto * mem_dft = llama_get_memory(spec_init->context());
+      //   llama_memory_seq_rm(mem_dft, seq_id, n_past, -1);
+      // }
+
       draft.clear();
-      // Удаляем из KV cache отвергнутые токены.
+      // Удаляем из KV cache отвергнутые токены. Отказ отката на
+      // рекуррентных моделях оставляет испорченное состояние —
+      // продолжать нельзя, поэтому обрываем ход.
       auto * mem_tgt = llama_get_memory(context);
-      llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1);
-      if (spec_init) {   // draft-KV откатываем только в MTP-режиме
-        auto * mem_dft = llama_get_memory(spec_init->context());
-        llama_memory_seq_rm(mem_dft, seq_id, n_past, -1);
+      if (!llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1)) {
+        qWarning() << "[SilverBrain] Target rollback REFUSED at n_past ="
+                   << n_past << ", n_rs_seq =" << llama_n_rs_seq(context)
+                   << "- stopping generation to avoid corrupted state";
+        break;
       }
+      if (spec_init && spec_init->context()) {   // draft-KV только в MTP
+        auto * mem_dft = llama_get_memory(spec_init->context());
+        if (!llama_memory_seq_rm(mem_dft, seq_id, n_past, -1))
+          qWarning() << "[SilverBrain] Draft rollback REFUSED at n_past ="
+                     << n_past;
+      }
+
 
       emitGenerationStats(nGen, genStart);
       
@@ -1146,8 +1177,8 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     } // while (nGen < kMaxNewTokens
 
 
-    // qDebug() << "[SilverBrain] Speculative decoding completed. Generated"
-    //          << nGen << "tokens";
+    qDebug() << "[SilverBrain] Speculative decoding completed. Generated"
+             << nGen << "tokens";
   } else {
     // --- ВЕТКА ОБЫЧНОЙ ГЕНЕРАЦИИ ---
     bool finish_requested = false;
