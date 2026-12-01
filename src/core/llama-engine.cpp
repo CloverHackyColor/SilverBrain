@@ -1035,29 +1035,6 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
         llama_memory_seq_rm(mem_dft, seq_id, dft_pos_max_before + 1, -1);
       }
 
-      // if (spec_init) {   // только MTP имеет draft-контекст
-      //   mem_dft = llama_get_memory(spec_init->context());
-      //   dft_pos_max_before =
-      //       llama_memory_seq_pos_max(mem_dft, seq_id);
-      //   common_speculative_draft(spec);
-      //   if (dft_pos_max_before >= 0) {
-      //     llama_memory_seq_rm(mem_dft, seq_id, dft_pos_max_before + 1, -1);
-      //   }
-      // } else {
-      //   common_speculative_draft(spec);   // ngram: черновик без draft-KV
-      // }
-      
-      // // Restore draft KV to the state before draft generation.
-      // // The speculative process will populate it from target verification.
-      // if (dft_pos_max_before >= 0) {
-      //     const bool removed = llama_memory_seq_rm(
-      //         mem_dft,
-      //         seq_id,
-      //         dft_pos_max_before + 1,
-      //         -1
-      //     );
-      // }
-      // Верификация драфта
       common_batch batch_tgt(context);
 
       //batch_tgt.clear();
@@ -1093,30 +1070,30 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
           idxs.push_back(static_cast<int>(i));
       }
 
-      qDebug() << "[MTP] verification batch size =" << batch_tgt.size();
+      //qDebug() << "[MTP] verification batch size =" << batch_tgt.size();
 
-      for (size_t i = 0; i < idxs.size(); ++i) {
-          const float * logits = llama_get_logits_ith(context, idxs[i]);
-          qDebug() << "[MTP] logits row" << idxs[i]
-                  << (logits ? "valid" : "NULL");
-      }
+      //for (size_t i = 0; i < idxs.size(); ++i) {
+      //    const float * logits = llama_get_logits_ith(context, idxs[i]);
+      //    qDebug() << "[MTP] logits row" << idxs[i]
+      //            << (logits ? "valid" : "NULL");
+      //}
 
       auto accepted_ids = common_sampler_sample_and_accept_n(
           sampler, context, idxs, draft, false);
 
       const int32_t n_vocab = llama_vocab_n_tokens(vocab);
 
-      qDebug() << "[MTP] verification:"
-              << "batch =" << batch_tgt.size()
-              << "draft =" << draft.size()
-              << "accepted =" << accepted_ids.size()
-              << "n_vocab =" << n_vocab;
+      //qDebug() << "[MTP] verification:"
+      //        << "batch =" << batch_tgt.size()
+      //        << "draft =" << draft.size()
+      //        << "accepted =" << accepted_ids.size()
+      //        << "n_vocab =" << n_vocab;
 
-      for (int i = 0; i <= static_cast<int>(draft.size()); ++i) {
-          const float * logits = llama_get_logits_ith(context, i);
-          qDebug() << "[MTP] logits[" << i << "] =" 
-                  << (logits != nullptr);
-      }
+      //for (int i = 0; i <= static_cast<int>(draft.size()); ++i) {
+      //    const float * logits = llama_get_logits_ith(context, i);
+      //    qDebug() << "[MTP] logits[" << i << "] =" 
+      //            << (logits != nullptr);
+      //}
 
       QString draftIds;
       for (const auto id : draft) {
@@ -1128,8 +1105,8 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
           acceptedIds += QString::number(id) + " ";
       }
 
-      qDebug() << "[MTP] draft IDs:" << draftIds;
-      qDebug() << "[MTP] accepted IDs:" << acceptedIds;    
+      //qDebug() << "[MTP] draft IDs:" << draftIds;
+      //qDebug() << "[MTP] accepted IDs:" << acceptedIds;    
 
       if (accepted_ids.empty()) {
           emit generationError(

@@ -58,7 +58,7 @@ Item {
                     }
 
                     Text {
-                        text: "Размышления"
+                        text: "Thinking..."
                         color: "#777777"
                     }
                 }

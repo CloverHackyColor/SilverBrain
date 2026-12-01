@@ -65,6 +65,7 @@ public:
   Q_INVOKABLE void buildIndex();
   Q_INVOKABLE void rebuildIndex();
   Q_INVOKABLE void deleteIndex();
+  Q_INVOKABLE void debugCosine(const QString &a, const QString &b);
 
   // Properties
   QString projectPath() const { return m_projectPath; }
@@ -157,6 +158,7 @@ private:
 
   QString m_projectPath;
   QString m_pendingPrompt;
+  QString m_embeddingModelPath;
   bool m_embeddingLoading = false;
   bool m_isIndexing = false;
   float m_indexProgress = 0.0f;

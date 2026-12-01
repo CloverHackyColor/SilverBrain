@@ -82,13 +82,23 @@ SilverBrainEngine::SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
   connect(m_emb, &EmbeddingEngine::modelLoaded, this,
           &SilverBrainEngine::onEmbeddingModelLoaded);
 
+    // Восстанавливаем проект и индекс прошлой сессии
+  QSettings settings;
+  m_projectPath = settings.value("rag/projectPath").toString();
+
   // Пытаемся загрузить существующий индекс
-  QString path = indexPath();
+  const QString path = indexPath();
   if (QFile::exists(path)) {
-    if (m_index.load(path)) {
-      emit indexReadyChanged();
-    }
+    if (m_index.load(path))
+      qDebug() << "[SilverBrain] Code index loaded from" << path
+               << "(project:" << m_projectPath << ")";
+    else
+      qWarning() << "[SilverBrain] Code index load FAILED:" << path;
+  } else {
+    qDebug() << "[SilverBrain] No saved code index at" << path;
   }
+  emit indexReadyChanged();
+        
 }
 
 SilverBrainEngine::~SilverBrainEngine() {
@@ -103,16 +113,6 @@ QString SilverBrainEngine::indexPath() const {
   return dir + "/code_index.bin";
 }
 
-void SilverBrainEngine::setProjectPath(const QString &path) {
-  if (path != m_projectPath) {
-    m_projectPath = path;
-    if (m_index.isBuilt()) {
-      m_index.clear();
-      emit indexReadyChanged();
-    }
-    emit projectPathChanged();
-  }
-}
 
 void SilverBrainEngine::onLlmModelLoaded(bool ok, const QString &error) {
   emit modelLoaded(ok, error);
@@ -142,6 +142,9 @@ void SilverBrainEngine::generateAsync(const QString &prompt) {
 }
 
 void SilverBrainEngine::onRetrievalFinished(const QStringList &relevantChunks) {
+  qDebug() << "[SilverBrain] RAG retrieved" << relevantChunks.size() << "chunks";
+  for (const auto &c : relevantChunks)
+    qDebug() << "[SilverBrain] chunk:" << c.left(120).replace('\n', ' | ');
   // Формируем обогащённый промпт
   QString enrichedPrompt = buildEnrichedPrompt(m_pendingPrompt, relevantChunks);
 
@@ -205,6 +208,9 @@ void SilverBrainEngine::deleteIndex() {
   if (QFile::exists(path + ".hnsw")) {
     QFile::remove(path + ".hnsw");
   }
+  if (QFile::exists(path + ".meta")) {
+    QFile::remove(path + ".meta");
+  }
   m_index.clear();
   emit indexReadyChanged();
 }
@@ -228,6 +234,11 @@ void SilverBrainEngine::onIndexerFinished(bool success, const QString &error) {
       m_index = std::move(loadedIndex);
       emit indexReadyChanged();
       m_indexingStatus = "Index built successfully";
+
+      // Запоминаем, какой embedding-моделью построен индекс
+      QFile meta(indexPath() + ".meta");
+      if (meta.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        meta.write(m_embeddingModelPath.toUtf8());
     } else {
       m_indexingStatus = "Error: Failed to load the generated index";
       emit generationError(m_indexingStatus);
@@ -252,13 +263,49 @@ void SilverBrainEngine::loadEmbeddingModel(const QString &modelPath) {
     return;
   }
 
-  if (m_index.isBuilt() || QFile::exists(indexPath())) {
-    deleteIndex();
-  }
+  const QString indexFile = indexPath();
+  const bool indexExists = m_index.isBuilt() || QFile::exists(indexFile);
+  if (indexExists) {
+    QString builtWith;
+    QFile meta(indexFile + ".meta");
+    if (meta.open(QIODevice::ReadOnly))
+      builtWith = QString::fromUtf8(meta.readAll().trimmed());
 
+    // Удаляем только если индекс построен другой моделью.
+    // Пустая метка (старый индекс до этого патча) — консервативно удаляем.
+    if (builtWith.isEmpty() || builtWith != modelPath)
+      deleteIndex();
+  }
+  m_embeddingModelPath = modelPath;
   m_embeddingLoading = true;
   emit loadingChanged();
   m_emb->loadModel(modelPath);
 }
 
 void SilverBrainEngine::ask(const QString &prompt) { generateAsync(prompt); }
+
+void SilverBrainEngine::debugCosine(const QString &a, const QString &b) {
+  try {
+    const auto va = m_emb->encode(a);
+    const auto vb = m_emb->encode(b);
+    float dot = 0.0f;
+    for (size_t i = 0; i < va.size(); ++i)
+      dot += va[i] * vb[i];   // векторы уже L2-нормализованы в encode()
+    qDebug() << "[SilverBrain] cosine =" << dot << "dims =" << va.size()
+             << "\n  A:" << a.left(60) << "\n  B:" << b.left(60);
+  } catch (const std::exception &e) {
+    qWarning() << "[SilverBrain] debugCosine failed:" << e.what();
+  }
+}
+
+void SilverBrainEngine::setProjectPath(const QString &path) {
+  if (path != m_projectPath) {
+    m_projectPath = path;
+    QSettings().setValue("rag/projectPath", path);
+    if (m_index.isBuilt()) {
+      m_index.clear();
+      emit indexReadyChanged();
+    }
+    emit projectPathChanged();
+  }
+}

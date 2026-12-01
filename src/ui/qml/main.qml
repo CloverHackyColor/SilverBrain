@@ -176,7 +176,29 @@ ApplicationWindow {
                     else
                         embeddingModelDialog.open()
                 }
+            }                        
+            Button {
+                id: clearIndexBtn
+                property bool armed: false
+                text: armed ? "Confirm clear?" : "Clear index"
+                Layout.fillWidth: true
+                enabled: silverBrain.indexReady || silverBrain.projectPath !== ""
+                onClicked: {
+                    if (armed) {
+                        silverBrain.deleteIndex()
+                        armed = false
+                    } else {
+                        armed = true
+                        armTimer.restart()
+                    }
+                }
+                Timer {
+                    id: armTimer
+                    interval: 3000
+                    onTriggered: clearIndexBtn.armed = false
+                }
             }
+
             Label {
                 Layout.fillWidth: true
                 visible: silverBrain.isIndexing || silverBrain.projectPath !== ""
