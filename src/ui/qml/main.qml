@@ -68,7 +68,7 @@ ApplicationWindow {
                 enabled: !silverBrain.busy && !silverBrain.loading
                 model: ["Off", "MTP", "N-gram"]
                 currentIndex: silverBrain.speculationMode
-                onActivated: silverBrain.speculationMode = index
+                onActivated: (index) => silverBrain.speculationMode = index
             }
             Label {
                 Layout.fillWidth: true

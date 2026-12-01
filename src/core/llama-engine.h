@@ -72,6 +72,7 @@ signals:
   void mtpAvailableChanged(bool available);
   //void mtpEnabledChanged(bool enabled);
   void specModeActiveChanged(int mode); // фактически активный режим после применения
+  void specRequestedChanged(int mode);  // выбранный режим (в т.ч. авто-выбор при загрузке)
 
 private:
   bool ensureLoaded();
@@ -144,15 +145,13 @@ private:
   struct common_speculative *spec = nullptr;
   common_speculative_init_result_ptr spec_init;
 
-  // Выделение MTP-блока из load(): один и тот же код работает
-  // и при загрузке модели, и при повторном включении с кнопки
-  void initSpeculative(const QString &mtpPath);
-
-  enum class SpecMode : int { Off = 0, Mtp = 1, NgramSimple = 2 };
   // Состояние, нужное для повторной инициализации без перечитывания GGUF
+  enum class SpecMode : int { Off = 0, Mtp = 1, NgramSimple = 2 };
+  
     // Один и тот же метод теперь обслуживает оба режима
   void initSpeculative(SpecMode mode, const QString &mtpPath);
   SpecMode m_requestedMode = SpecMode::Off; // выбранный в UI режим
+  SpecMode m_activeMode    = SpecMode::Off; // что реально создано
   bool m_hasBuiltInMTP = false;
   QString m_mtpDraftPath;  
 
