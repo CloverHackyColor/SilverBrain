@@ -144,7 +144,8 @@ void SilverBrainEngine::generateAsync(const QString &prompt) {
 void SilverBrainEngine::onRetrievalFinished(const QStringList &relevantChunks) {
   qDebug() << "[SilverBrain] RAG retrieved" << relevantChunks.size() << "chunks";
   for (const auto &c : relevantChunks)
-    qDebug() << "[SilverBrain] chunk:" << c.left(120).replace('\n', ' | ');
+    qDebug() << "[SilverBrain] chunk:"
+             << c.left(120).replace(QStringLiteral("\n"), QStringLiteral(" | "));
   // Формируем обогащённый промпт
   QString enrichedPrompt = buildEnrichedPrompt(m_pendingPrompt, relevantChunks);
 
