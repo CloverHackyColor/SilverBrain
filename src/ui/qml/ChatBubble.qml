@@ -105,5 +105,13 @@ Item {
                 color: root.isUser ? "#1f4fa3" : "#26251f"
             }
         }
+        CopyButton {
+            visible: !root.isUser && root.messageText.length > 0
+            anchors.right: parent.right
+            anchors.top: bubble.bottom
+            anchors.topMargin: 2
+            text: root.messageText
+        }
+
     }
 }

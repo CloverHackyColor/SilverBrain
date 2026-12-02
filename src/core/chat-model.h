@@ -2,6 +2,8 @@
 
 #include <QAbstractListModel>
 #include <QString>
+#include <QGuiApplication>
+#include <QClipboard>
 #include <vector>
 
 // Одно сообщение чата: роль ("user"/"assistant") и текст.
@@ -37,6 +39,8 @@ public:
   Q_INVOKABLE void appendToLast(const QString &piece); // для стриминга
   Q_INVOKABLE void appendReasoningToLast(const QString &piece);
   Q_INVOKABLE void clear();
+  Q_INVOKABLE void copyToClipboard(const QString &text) const;
+
 
 signals:
   void emptyChanged();

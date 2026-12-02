@@ -63,3 +63,8 @@ void ChatModel::clear() {
   endResetModel();
   emit emptyChanged();
 }
+
+void ChatModel::copyToClipboard(const QString &text) const {
+  if (QClipboard *cb = QGuiApplication::clipboard())
+    cb->setText(text);
+}
