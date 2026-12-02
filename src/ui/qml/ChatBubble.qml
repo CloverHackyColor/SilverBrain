@@ -86,6 +86,7 @@ Item {
                 text: root.reasoningText
                 color: "#777777"
                 font.italic: true
+                //onTextChanged: console.log("[CHAT] R len =", text.length)
             }
 
             // Обычный ответ

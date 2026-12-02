@@ -742,6 +742,37 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
     return;
   }
   vocab = llama_model_get_vocab(model);
+    // в load(), после vocab:
+  m_thinkOpenToken = m_thinkCloseToken = -1;
+  auto resolveTok = [&](const char *s) -> llama_token {
+    llama_token t[4];
+    return llama_tokenize(vocab, s, std::strlen(s), t, 4, false, true) == 1
+               ? t[0] : -1;
+  };
+  m_thinkOpenToken  = resolveTok("<think>");
+  m_thinkCloseToken = resolveTok("</think>");
+  qDebug() << "[SilverBrain] think tokens: open =" << m_thinkOpenToken
+           << "close =" << m_thinkCloseToken;
+
+
+  const llama_token eos = llama_vocab_eos(vocab);
+  qDebug() << "[SilverBrain] EOS id =" << eos
+           << "text =" << llama_vocab_get_text(vocab, eos);
+
+  m_stopTokens.clear();
+  // Формальный EOS из метаданных GGUF — как есть:
+  if (const llama_token e = llama_vocab_eos(vocab); e >= 0)
+    m_stopTokens.insert(e);
+  // Плюс известные маркеры конца ответа: у разных сборок metadata
+  // не совпадает с тем, что модель реально пишет.
+  for (const char *s : {"<|EOT|>", "<|im_end|>", "<|endoftext|>",
+                        "<|end_of_sentence|>"}) {
+    llama_token buf[8];
+    const int n = llama_tokenize(vocab, s, std::strlen(s), buf, 8,
+                                 /*add_special=*/false, /*parse_special=*/true);
+    if (n == 1)
+      m_stopTokens.insert(buf[0]);
+  }
 
 
   llama_context_params ctxParams = llama_context_default_params();
@@ -805,17 +836,15 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
   m_mtpDraftPath = mtpPath;
 
   // Доступность MTP — свойство модели: встроенная голова или внешний draft
-  emit mtpAvailableChanged(m_hasBuiltInMTP || !mtpPath.isEmpty());
+  const bool mtpAvailable = m_hasBuiltInMTP || !mtpPath.isEmpty();
+  emit mtpAvailableChanged(mtpAvailable);
 
   // Автовключение: пользователь ещё ничего не выбирал (Off), а MTP есть —
   // включаем MTP. Явный выбор «N-gram» или «Off» перезагрузкой не сбивается.
-  if (m_requestedMode == SpecMode::Off &&
-      (m_hasBuiltInMTP || !mtpPath.isEmpty())) {
-    m_requestedMode = SpecMode::Mtp;
-    qDebug() << "[SilverBrain] MTP detected — enabled by default";
-  } else if (m_requestedMode == SpecMode::Mtp && !m_hasBuiltInMTP && mtpPath.isEmpty()) {
-        m_requestedMode = SpecMode::Off;
-    qDebug() << "[SilverBrain] MTP not detected";
+  if (m_requestedMode == SpecMode::Off) {
+    m_requestedMode = mtpAvailable ? SpecMode::Mtp : SpecMode::NgramSimple;
+    qDebug() << "[SilverBrain] Auto-selected"
+             << (mtpAvailable ? "MTP" : "ngram-simple");
   }
   emit specRequestedChanged(static_cast<int>(m_requestedMode));
  
@@ -1208,6 +1237,8 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       full += fallback.toStdString();
 
       think = false;
+      m_rawAccum.clear();
+
       emit tokenReceived(fallback);
     }
   }
@@ -1667,70 +1698,84 @@ bool LlamaWorker::processTextPrompt(
     return true;
 }
 
-
 bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
                                       std::string &pending, int &nGen) {
-  char piece[512];
-  int n = llama_token_to_piece(vocab, tok, piece, sizeof(piece), 0, false);
+  // 1. Токен-стоп: словарный EOG или спец-токен из стоп-набора
+  const bool eog = m_stopTokens.count(tok) || llama_vocab_is_eog(vocab, tok);
+  if (eog) {
+    if (!m_rawAccum.isEmpty()) {
+      emitDecoded(m_rawAccum, full);   // хвост должен доехать до истории
+      m_rawAccum.clear();
+    }
+    pending.clear();
+    ++nGen;
+    if (!llama_vocab_is_eog(vocab, tok))
+      qDebug() << "[Generation] Stopped by stop-token:"
+               << llama_vocab_get_text(vocab, tok) << tok;
+    qDebug() << "[Generation] EOG: nGen =" << nGen << "think =" << think
+             << "full length =" << full.size();
+    return true;
+  }
 
+  char piece[512];
+
+  // в handleAcceptedToken, до llama_token_to_piece:
+  if (tok == m_thinkOpenToken || tok == m_thinkCloseToken) {
+    // Хвост накопителя принадлежит старому потоку: выгружаем до
+    // переключения think, иначе он уедет в новый (холдбэк-утечка).
+    if (!m_rawAccum.isEmpty()) {
+      emitDecoded(m_rawAccum, full);
+      m_rawAccum.clear();
+    }
+    think = (tok == m_thinkOpenToken);
+    ++nGen;
+    return false;
+  }
+
+  const int n = llama_token_to_piece(vocab, tok, piece, sizeof(piece), 0, false);
   if (n > 0) {
     pending.append(piece, n);
-    const QString text = takeDecodableUtf8(pending);
-    const QString clean = stripChannels(text);
-    if (clean.isEmpty() && !text.isEmpty()) {
-      fprintf(stderr,
-              "[DEBUG STRIPPED] Text was eaten by stripChannels: '%s'\n",
-              text.toStdString().c_str());
-    }
-    if (!clean.isEmpty()) {
-      qDebug() << "[DEBUG] Decoded text:" << clean;
-      QString remaining = clean;
+  } 
+  const QString text = takeDecodableUtf8(pending);
+  if (text.isEmpty()) { ++nGen; return false; }
 
-      while (!remaining.isEmpty()) {
-        const QString marker = think ? "</think>" : "<think>";
-        const int pos = remaining.indexOf(marker);
+  m_rawAccum += text;
 
-        if (pos < 0) {
-          if (think)
-            emit reasoningReceived(remaining);
-          else
-            emit tokenReceived(remaining);
-          break;
-        }
-
-        const QString before = remaining.left(pos);
-        if (!before.isEmpty()) {
-          if (think)
-            emit reasoningReceived(before);
-          else
-            emit tokenReceived(before);
-        }
-
-        remaining.remove(0, pos + marker.size());
-        think = !think;
-      }
-
-      if (!clean.isEmpty()) {
-        full += clean.toStdString();
-      }
-    }
+  // 2. Строковый стоп: маркер конца ответа, которого нет в словаре как
+  //    спец-токена, приходит обычными кусками — ищем его в накопителе
+  int stopPos = -1;
+  for (const char *s : {"<|im_end|>", "<|im_start|>", "<|EOT|>"}) {
+    const int p = m_rawAccum.indexOf(QString::fromLatin1(s));
+    if (p >= 0 && (stopPos < 0 || p < stopPos))
+      stopPos = p;
   }
+  if (stopPos >= 0) {
+    qDebug() << "[Generation] Stop marker found at" << stopPos
+          << ", accumulated tail:"
+          << m_rawAccum.left(qMin(stopPos + 20, m_rawAccum.size()));
+    const QString before = m_rawAccum.left(stopPos);
+    m_rawAccum.clear();
+    pending.clear(); // иначе finalizeGeneration допишет хвост маркера в full
+    if (!before.isEmpty())
+      emitDecoded(before, full);
+    qDebug() << "[Generation] Stopped by string marker, nGen =" << nGen;
+    ++nGen;
+    return true;
+  }
+
+  // 3. Холдбэк: хвост может оказаться началом разрезанного маркера —
+  //    не выдаём его, пока не убедимся, что маркера не будет
+  constexpr int kHoldback = 11; // длина "<|im_start|>" минус 1
+  const int safeLen = qMax(0, m_rawAccum.size() - kHoldback);
+  const QString safe = m_rawAccum.left(safeLen);
+  m_rawAccum.remove(0, safeLen);
+  if (!safe.isEmpty())
+    emitDecoded(safe, full);
 
   ++nGen;
-  const bool eog = llama_vocab_is_eog(vocab, tok);
-  if (eog) {
-//    fprintf(stderr, "[Generation] EOG token=%d, nGen=%d\n", tok, nGen);
-    qDebug() << "[Generation] EOG:"
-             << "nGen =" << nGen
-             << "think =" << think
-             << "full length =" << full.size()
-             << "pending length =" << pending.size();
-
-    qDebug() << "[Generation] Full output:"
-             << QString::fromStdString(full);
-  }
-  return eog;
+  return false;
 }
+
 
 void LlamaWorker::emitGenerationStats(
     int nGen, const std::chrono::steady_clock::time_point &genStart) {
@@ -1759,6 +1804,15 @@ void LlamaWorker::finalizeGeneration(
     channelParseHold.clear();
   }
 
+  // Маркеры ChatML в тексте реплик — это галлюцинации модели или
+  // остатки кривых GGUF-сборок. В истории им не место: они портят
+  // структуру промпта и провоцируют модель на фейковые диалоги.
+  static const QRegularExpression chatMlRe(
+      QStringLiteral("<\\|im_(start|end|sep)\\|>|<\\|EOT\\|>"));
+  QString clean = QString::fromStdString(full);
+  clean.remove(chatMlRe);
+  full = clean.toStdString();
+
   history.emplace_back("assistant", full);
 
   const double genSec =
@@ -1772,9 +1826,9 @@ void LlamaWorker::finalizeGeneration(
 
   char statLine[256];
   snprintf(statLine, sizeof(statLine),
-           "📊 Statistics: Generated %d tokens | Average speed: %.1f tokens/s "
-           "| Context remaining: %d tokens.",
-           nGen, tps, freeFinal);
+           "📊 Statistics: Generated %d tokens at %.1f s | Average speed: %.1f tokens/s "
+           "| Remaining: %d tokens.",
+           nGen, genSec, tps, freeFinal);
 
   history.emplace_back("stats", statLine);
   emit statsAppended(QString::fromUtf8(statLine));
@@ -1789,6 +1843,8 @@ void LlamaWorker::clearHistory() {
   insideChannel = false;
   inGemmaChannel = false;
   think = false;
+  m_rawAccum.clear();
+
 
   if (context) {
       llama_memory_clear(llama_get_memory(context), true);
@@ -1807,6 +1863,34 @@ void LlamaWorker::clearHistory() {
           llama_get_memory(spec_init->context()), true);
   }
 }
+
+void LlamaWorker::emitDecoded(const QString &raw, std::string &full) {
+  const QString clean = stripChannels(raw);
+  if (clean.isEmpty())
+    return;
+  QString remaining = clean;
+  while (!remaining.isEmpty()) {
+    const QString marker = think ? "</think>" : "assistant";
+    const int pos = remaining.indexOf(marker);
+    if (pos < 0) {
+      if (think) emit reasoningReceived(remaining);
+      else emit tokenReceived(remaining);
+      break;
+    }
+    const QString before = remaining.left(pos);
+    if (!before.isEmpty()) {
+      if (think) emit reasoningReceived(before);
+      else emit tokenReceived(before);
+    }
+    remaining.remove(0, pos + marker.size());
+    think = !think;
+    qDebug() << "[THINK] now =" << (think ? "reasoning" : "answer")
+             << "chunk tail:" << remaining.left(60);
+  }
+  full += clean.toStdString();
+}
+
+
 
 // ============================ LlamaEngine ==================================
 

@@ -141,6 +141,11 @@ private:
   bool think = false; // Флаг, что модель «думает», этот текст должен
                       // отправляться в reasoning
 
+  void emitDecoded(const QString &raw, std::string &full);   
+  QString m_rawAccum; // сырой накопитель декодированного текста    
+  llama_token m_thinkOpenToken = -1;
+  llama_token m_thinkCloseToken = -1;           
+
   // Спекулятивная декодировка: хранит состояние между вызовами generateAsync()
   struct common_speculative *spec = nullptr;
   common_speculative_init_result_ptr spec_init;
@@ -155,6 +160,7 @@ private:
   bool m_hasBuiltInMTP = false;
   QString m_mtpDraftPath;  
 
+  std::set<llama_token> m_stopTokens;
 
 };
 

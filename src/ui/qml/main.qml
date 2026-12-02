@@ -394,10 +394,22 @@ ApplicationWindow {
                             id: bubble
                             ChatBubble {
                                 width: parent.width
+                                visible: model.role !== "stats"
                                 isUser: model.role === "user"
                                 messageText: model.text
                                 reasoningText: model.reasoning
                             }
+                        }
+                        Component {
+                            id: stats
+                            Label {
+                                visible: model.role === "stats"
+                                width: parent.width
+                                text: model.text
+                                horizontalAlignment: Text.AlignHCenter
+                                font.pixelSize: 11; font.italic: true; color: "#6b7280"
+                                wrapMode: Text.WrapAnywhere
+                            }                            
                         }
                         Component {
                             id: statsRow
