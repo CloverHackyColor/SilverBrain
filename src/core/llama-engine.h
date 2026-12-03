@@ -102,6 +102,9 @@ private:
   // Возвращает true, если достигнут EOG и генерацию нужно остановить.
   bool handleAcceptedToken(llama_token tok, std::string &full,
                            std::string &pending, int &nGen);
+                           
+  bool decodeTokens(llama_context *ctx, const llama_token *tokens, int32_t n,
+                  llama_pos firstPos);
 
   QString stripChannels(const QString &incoming); 
 

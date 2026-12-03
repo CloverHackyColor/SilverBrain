@@ -67,25 +67,7 @@ int32_t usedTokens(llama_context *ctx) {
   return pmax < 0 ? 0 : static_cast<int32_t>(pmax) + 1;
 }
 
-// Обработка токенов через новый ext-batch API. Позиции ставим явно:
-// ext-батч не отслеживает их сам. Логиты выдаёт только последний токен
-// группы — ровно так же, как раньше вёл себя llama_batch_get_one.
-bool decodeTokens(llama_context *ctx, const llama_token *tokens, int32_t n,
-                  llama_pos firstPos) {
-  llama_batch_ext *b = llama_batch_ext_init(ctx);
-  if (!b)
-    return false;
-  for (int32_t i = 0; i < n; ++i) {
-    const int32_t idx = llama_batch_ext_add_token(b, 0, tokens[i]);
-    llama_pos p = firstPos + i;
-    llama_batch_ext_set_pos(b, idx, &p);
-    if (i == n - 1)
-      llama_batch_ext_set_output_logits(b, idx, true);
-  }
-  const int32_t r = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, b);
-  llama_batch_ext_free(b);
-  return r == 0;
-}
+
 
 constexpr char kMagic[4] = {'S', 'B', 'C', 'Z'}; // SilverBrain Compressed
 constexpr uint8_t kFormatVersion = 1;
@@ -1076,7 +1058,11 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
               seq_id,
               true);
       }
-
+      fprintf(stderr,
+          "\n[DEBUG-BATCH] mode=%s n_tokens=%zu n_past=%d\n",
+          m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
+          batch_tgt.size(),
+          n_past);
       if (llama_process(
               context,
               LLAMA_PROCESS_TYPE_DECODE,
@@ -1665,6 +1651,11 @@ bool LlamaWorker::processTextPrompt(
             }
 
             // Сначала target.
+            fprintf(stderr,
+                "\n[DEBUG-BATCH] mode=%s n_tokens=%zu nTok=%d\n",
+                m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
+                batch_prompt.size(),
+                nTok);
             if (llama_process(
                     context,
                     LLAMA_PROCESS_TYPE_DECODE,
@@ -1730,6 +1721,13 @@ bool LlamaWorker::processTextPrompt(
 
 bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
                                       std::string &pending, int &nGen) {
+
+  char piece[512];
+  fprintf(stderr,
+      "[DEBUG-TOKEN] id=%d text='%s' nGen=%d\n",
+      (int) tok,
+      llama_vocab_get_text(vocab, tok),
+      nGen);
   // 1. Токен-стоп: словарный EOG или спец-токен из стоп-набора
   const bool eog = m_stopTokens.count(tok) || llama_vocab_is_eog(vocab, tok);
         auto tokenText = [&](llama_token id) -> QString {
@@ -1763,8 +1761,6 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
              << "full length =" << full.size();
     return true;
   }
-
-  char piece[512];
 
   // в handleAcceptedToken, до llama_token_to_piece:
   if (tok == m_thinkOpenToken || tok == m_thinkCloseToken) {
@@ -1937,7 +1933,29 @@ void LlamaWorker::emitDecoded(const QString &raw, std::string &full) {
   full += clean.toStdString();
 }
 
-
+// Обработка токенов через новый ext-batch API. Позиции ставим явно:
+// ext-батч не отслеживает их сам. Логиты выдаёт только последний токен
+// группы — ровно так же, как раньше вёл себя llama_batch_get_one.
+bool LlamaWorker::decodeTokens(llama_context *ctx, const llama_token *tokens, int32_t n,
+                  llama_pos firstPos) {
+  llama_batch_ext *b = llama_batch_ext_init(ctx);
+  if (!b)
+    return false;
+  for (int32_t i = 0; i < n; ++i) {
+    const int32_t idx = llama_batch_ext_add_token(b, 0, tokens[i]);
+    llama_pos p = firstPos + i;
+    llama_batch_ext_set_pos(b, idx, &p);
+    if (i == n - 1)
+      llama_batch_ext_set_output_logits(b, idx, true);
+  }
+  fprintf(stderr,
+    "\n[DECODE-BATCH] mode=%d n=%d\n",
+    m_activeMode,
+    n);
+  const int32_t r = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, b);
+  llama_batch_ext_free(b);
+  return r == 0;
+}
 
 // ============================ LlamaEngine ==================================
 
