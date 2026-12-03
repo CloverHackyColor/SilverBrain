@@ -1110,13 +1110,43 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       auto accepted_ids = common_sampler_sample_and_accept_n(
           sampler, context, idxs, draft, false);
 
+      auto tokenText = [&](llama_token id) -> QString {
+          char piece[1024];
+          const int n = llama_token_to_piece(
+              vocab, id, piece, sizeof(piece), 0, true);
+
+          if (n <= 0) {
+              return QStringLiteral("<piece-error>");
+          }
+
+          return QString::fromUtf8(piece, n);
+      };
+
+      qDebug().noquote() << "[MTP] Draft tokens:";
+      for (size_t i = 0; i < draft.size(); ++i) {
+          qDebug().noquote()
+              << QString("  draft[%1] id=%2 text='%3'")
+                    .arg(i)
+                    .arg(draft[i])
+                    .arg(tokenText(draft[i]));
+      }
+
+      qDebug().noquote() << "[MTP] Target result:";
+      for (size_t i = 0; i < accepted_ids.size(); ++i) {
+          qDebug().noquote()
+              << QString("  result[%1] id=%2 text='%3'")
+                    .arg(i)
+                    .arg(accepted_ids[i])
+                    .arg(tokenText(accepted_ids[i]));
+      }    
+
       const int32_t n_vocab = llama_vocab_n_tokens(vocab);
 
-      //qDebug() << "[MTP] verification:"
-      //        << "batch =" << batch_tgt.size()
-      //        << "draft =" << draft.size()
-      //        << "accepted =" << accepted_ids.size()
-      //        << "n_vocab =" << n_vocab;
+      qDebug() << "[MTP] verification:"
+             << "batch =" << batch_tgt.size()
+             << "draft =" << draft.size()
+             << "accepted =" << accepted_ids.size()
+             << "n_vocab =" << n_vocab;
 
       //for (int i = 0; i <= static_cast<int>(draft.size()); ++i) {
       //    const float * logits = llama_get_logits_ith(context, i);
@@ -1134,8 +1164,8 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
           acceptedIds += QString::number(id) + " ";
       }
 
-      //qDebug() << "[MTP] draft IDs:" << draftIds;
-      //qDebug() << "[MTP] accepted IDs:" << acceptedIds;    
+      qDebug() << "[MTP] draft IDs:" << draftIds;
+      qDebug() << "[MTP] accepted IDs:" << acceptedIds;    
 
       if (accepted_ids.empty()) {
           emit generationError(
@@ -1702,7 +1732,24 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
                                       std::string &pending, int &nGen) {
   // 1. Токен-стоп: словарный EOG или спец-токен из стоп-набора
   const bool eog = m_stopTokens.count(tok) || llama_vocab_is_eog(vocab, tok);
+        auto tokenText = [&](llama_token id) -> QString {
+          char piece[1024];
+          const int n = llama_token_to_piece(
+              vocab, id, piece, sizeof(piece), 0, true);
+
+          if (n <= 0) {
+              return QStringLiteral("<piece-error>");
+          }
+
+          return QString::fromUtf8(piece, n);
+      };
   if (eog) {
+    qDebug().noquote()
+    << "[Generation] EOG token:"
+    << "id =" << tok
+    << "piece =" << tokenText(tok)
+    << "think =" << think
+    << "is_eog =" << llama_vocab_is_eog(vocab, tok);
     if (!m_rawAccum.isEmpty()) {
       emitDecoded(m_rawAccum, full);   // хвост должен доехать до истории
       m_rawAccum.clear();
