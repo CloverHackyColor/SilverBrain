@@ -12,6 +12,7 @@ struct ChatMessage {
   QString role;
   QString text;
   QString reasoning; // рассуждения модели (для отладки)
+  bool streaming = false;
 };
 
 class ChatModel : public QAbstractListModel {
@@ -22,7 +23,8 @@ public:
   enum Roles {
     RoleRole = Qt::UserRole + 1, // кто говорит
     TextRole,                    // текст сообщения
-    ReasoningRole
+    ReasoningRole,
+    StreamingRole,               // true, если ассистент стримит
   };
 
   explicit ChatModel(QObject *parent = nullptr);
@@ -40,6 +42,8 @@ public:
   Q_INVOKABLE void appendReasoningToLast(const QString &piece);
   Q_INVOKABLE void clear();
   Q_INVOKABLE void copyToClipboard(const QString &text) const;
+  Q_INVOKABLE void markStreaming();     // последняя assistant-реплика стримится
+  Q_INVOKABLE void finishStreaming();   // генерация завершена
 
 
 signals:
@@ -47,4 +51,6 @@ signals:
 
 private:
   std::vector<ChatMessage> m_messages;
+  void emitChangedAt(int row, int role);
+
 };

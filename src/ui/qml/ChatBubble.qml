@@ -9,6 +9,7 @@ Item {
     property string messageText
     property string reasoningText
     property bool reasoningExpanded: false
+    property bool streaming: false
 
     implicitHeight: bubble.implicitHeight
 
@@ -61,6 +62,12 @@ Item {
                         text: "Thinking..."
                         color: "#777777"
                     }
+
+                }
+                CopyButton {
+                    z: 1
+                    visible: root.reasoningText.length > 0 && !root.streaming
+                    text: root.reasoningText
                 }
 
                 MouseArea {
@@ -106,8 +113,8 @@ Item {
             }
         }
         CopyButton {
-            visible: !root.isUser && root.messageText.length > 0
-            anchors.right: parent.right
+            visible: !root.isUser && root.messageText.length > 0 && !root.streaming
+            anchors.left: parent.left
             anchors.top: bubble.bottom
             anchors.topMargin: 2
             text: root.messageText

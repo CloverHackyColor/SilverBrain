@@ -13,6 +13,8 @@
 #include <QString>
 #include <QThread>
 #include <QVariantList>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <atomic>
 #include <chrono>
@@ -51,8 +53,11 @@ public slots:
   void generateAsync(const QString &prompt, const QString &imagePath,
                      float temperature, float repeatPenalty,
                      float presencePenalty, float frequencyPenalty);
-  //void setMtpEnabled(bool on);  
-  void setSpeculationMode(int mode);   // 0 = off, 1 = MTP, 2 = ngram-simple               
+  
+  void setSpeculationMode(int mode);   // 0 = off, 1 = MTP, 2 = ngram-simple     
+  void appendToolResult(const QString &toolName, const QString &result);
+  void generateFromHistory(); // Для возобновления без нового пользовательского промпта     
+  bool checkForToolCall(const std::string &text, QString &name, QString &args);     
 
 signals:
   void modelLoaded(bool ok, const QString &error);
@@ -68,14 +73,18 @@ signals:
   void statsAppended(const QString &line); // строка статистики хода
   void historySaved(bool ok);
   void historyRestored(const QVariantList &messages);
+  void historyLoaded(bool ok);
   void tokensGenerated(int count);
   void mtpAvailableChanged(bool available);
   //void mtpEnabledChanged(bool enabled);
   void specModeActiveChanged(int mode); // фактически активный режим после применения
   void specRequestedChanged(int mode);  // выбранный режим (в т.ч. авто-выбор при загрузке)
+  void toolCallRequested(const QString &name, const QString &argumentsJson);
 
 private:
   bool ensureLoaded();
+  bool checkForToolCall(const std::string &text, QString &name,
+                        QString &args);
   void unload();
   std::string buildPrompt() const;
   //   QString takeDecodableUtf8();   // отдаёт из буфера только целые UTF-8
@@ -212,6 +221,7 @@ public:
   //Q_INVOKABLE void setMtpEnabled(bool on);
   Q_INVOKABLE void setSpeculationMode(int mode);
 
+
   bool busy() const { return m_busy; }
   bool loading() const { return m_loading; }
   qreal loadProgress() const { return m_loadProgress; }
@@ -320,8 +330,13 @@ signals:
 private slots:
   void onWorkFinished(); // снимает busy по завершении любой операции
   void setLoadProgress(float progress);
+  void onToolCallRequested(const QString &name,
+                           const QString &argumentsJson);
 
 private:
+  void resumeGenerationAfterTool();
+  QString readFileChunked(const QString &path, int offset, int limit);
+
   QThread m_thread;
   LlamaWorker *m_worker = nullptr;
   bool m_busy = false;

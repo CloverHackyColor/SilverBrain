@@ -29,7 +29,8 @@ QString takeDecodableUtf8(std::string &buf) {
 }
 
 const std::pair<std::string, std::string> kSystemMessage = {
-    "system", "You are SilverBrain, a helpful local assistant."};
+    "system", "You are SilverBrain, a helpful assistant. You have access to the following tool: - read_file(path: str, offset: int = 0, limit: int = 512000): Reads a chunk of a file. Use this when you need to analyze a file's content. When you need to use a tool, respond ONLY with: <tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"...\", \"offset\": 0, \"limit\": 512000}}</tool_call> Otherwise, respond normally."};
+  
 
 // Fallback-шаблон Gemma: turn-маркеры, роль assistant → model.
 // BOS в шаблон не включаем — его добавит llama_tokenize (add_special).
@@ -66,11 +67,6 @@ int32_t usedTokens(llama_context *ctx) {
   llama_pos pmax = llama_memory_seq_pos_max(llama_get_memory(ctx), 0);
   return pmax < 0 ? 0 : static_cast<int32_t>(pmax) + 1;
 }
-
-
-
-constexpr char kMagic[4] = {'S', 'B', 'C', 'Z'}; // SilverBrain Compressed
-constexpr uint8_t kFormatVersion = 1;
 
 } // namespace
 
@@ -947,320 +943,238 @@ std::string LlamaWorker::buildPrompt() const {
 void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                                 float temperature, float repeatPenalty,
                                 float presencePenalty, float frequencyPenalty) {
-  if (!ensureLoaded())
-    return;
-
-  // 1. Инициализация сэмплера
-  if (sampler)
-    common_sampler_free(sampler);
-
-  common_params_sampling samplingParams;
-  samplingParams.temp = temperature;
-  samplingParams.penalty_repeat = repeatPenalty;
-  samplingParams.penalty_freq = frequencyPenalty;
-  samplingParams.penalty_present = presencePenalty;
-  samplingParams.samplers.clear();
-
-  if (repeatPenalty != 1.0f || presencePenalty != 0.0f ||
-      frequencyPenalty != 0.0f) {
-    samplingParams.samplers.push_back(COMMON_SAMPLER_TYPE_PENALTIES);
-  }
-  samplingParams.samplers.push_back(COMMON_SAMPLER_TYPE_TEMPERATURE);
-  sampler = common_sampler_init(model, samplingParams);
-
-  // 2. Подготовка состояния генерации
-  std::string userText = prompt.toStdString();
-  history.emplace_back("user", userText);
-  stopRequested.store(false);
-
-  const int32_t nCtx = static_cast<int32_t>(llama_n_ctx(context));
-  llama_pos nextPos = usedTokens(context);
-  int32_t nPromptTokens = 0;
-  double promptSec = 0.0;
-
-  const auto promptStart = std::chrono::steady_clock::now();
-  const auto genStart = std::chrono::steady_clock::now();
-
-  mtmd_bitmap *bmp = nullptr;
-  bool hasImage = !imagePath.isEmpty();
-  llama_seq_id seq_id = 0;
-  llama_token id_last = 0;
-  llama_tokens prompt_tokens;
-
-  // 3. Обработка промпта (выбор ветки)
-  bool promptOk = false;
-  if (hasImage) {
-    promptOk = processImagePrompt(imagePath, userText, nCtx, nextPos,
-                                  nPromptTokens, promptSec, promptStart, bmp);
-  } else {
-    promptOk = processTextPrompt(userText, nCtx, nextPos, nPromptTokens,
-                                 promptSec, promptStart,
-                                 spec ? &prompt_tokens : nullptr,
-                                 spec ? &id_last : nullptr);
-  }
-
-  if (!promptOk)
-    return; // Ошибка уже заэмитчена внутри функций
-
-  // 4. Цикл генерации
-  std::string full;
-  std::string pending;
-  channelHold.clear();
-  int nGen = 0;
-
-  if (spec) {
-    // --- ВЕТКА SPECULATIVE DECODING ---
-    qDebug() << "[SilverBrain] Using speculative decoding, mode ="
-             << (m_activeMode == SpecMode::Mtp ? "MTP" : "ngram-simple");
-
-    if (prompt_tokens.empty()) {
-      emit generationError(
-          QStringLiteral("Failed to prepare prompt for speculative decoding"));
-      return;
-    }
-
-    common_speculative_begin(spec, seq_id, prompt_tokens);
-
-    llama_tokens draft;
-    int n_past = static_cast<int>(prompt_tokens.size());
-    bool finish_requested = false;
-    while (nGen < kMaxNewTokens && !stopRequested.load()) {
-      const int32_t rsBudget = llama_n_rs_seq(context) - 2;
-      int n_draft_max = std::max(
-          std::min({nCtx - n_past - 2, kMaxNewTokens - nGen - 1,
-          rsBudget}), 0
-      );
-      common_speculative_get_draft_params(spec, seq_id) = {
-          true, n_draft_max, n_past, id_last, &prompt_tokens, &draft};
-
-      llama_pos dft_pos_max_before = 0;
-      llama_memory_t mem_dft = nullptr;
-      if (spec_init) {   // только MTP имеет draft-контекст
-        mem_dft = llama_get_memory(spec_init->context());
-        dft_pos_max_before = llama_memory_seq_pos_max(mem_dft, seq_id);
-      }
-      common_speculative_draft(spec);
-      // Откатываем draft-KV к состоянию до генерации черновика —
-      // верификация заполнит его заново по принятым токенам.
-      if (spec_init && dft_pos_max_before >= 0) {
-        llama_memory_seq_rm(mem_dft, seq_id, dft_pos_max_before + 1, -1);
-      }
-
-      common_batch batch_tgt(context);
-
-      //batch_tgt.clear();
-      batch_tgt.add(id_last, n_past++, seq_id, true);
-
-      for (size_t i = 0; i < draft.size(); ++i) {
-          batch_tgt.add(
-              draft[i],
-              n_past + static_cast<int>(i),
-              seq_id,
-              true);
-      }
-      fprintf(stderr,
-          "\n[DEBUG-BATCH] mode=%s n_tokens=%d n_past=%d\n",
-          m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
-          batch_tgt.size(),
-          n_past);
-      if (llama_process(
-              context,
-              LLAMA_PROCESS_TYPE_DECODE,
-              batch_tgt.get()) != 0) {
-          emit generationError(
-              QStringLiteral("Speculative verification failed"));
-          return;
-      }
-  //    qDebug() << "[MTP] after target decode, before MTP process";
-      if (spec_init && !common_speculative_process(spec, batch_tgt)) {
-          emit generationError(
-              QStringLiteral("Speculative batch processing failed"));
-          return;
-      }
-
-      std::vector<int> idxs;
-      idxs.reserve(draft.size() + 1);
-
-      for (size_t i = 0; i <= draft.size(); ++i) {
-          idxs.push_back(static_cast<int>(i));
-      }
-
-      //qDebug() << "[MTP] verification batch size =" << batch_tgt.size();
-
-      //for (size_t i = 0; i < idxs.size(); ++i) {
-      //    const float * logits = llama_get_logits_ith(context, idxs[i]);
-      //    qDebug() << "[MTP] logits row" << idxs[i]
-      //            << (logits ? "valid" : "NULL");
-      //}
-
-      auto accepted_ids = common_sampler_sample_and_accept_n(
-          sampler, context, idxs, draft, false);
-
-      auto tokenText = [&](llama_token id) -> QString {
-          char piece[1024];
-          const int n = llama_token_to_piece(
-              vocab, id, piece, sizeof(piece), 0, true);
-
-          if (n <= 0) {
-              return QStringLiteral("<piece-error>");
-          }
-
-          return QString::fromUtf8(piece, n);
-      };
-
-      qDebug().noquote() << "[MTP] Draft tokens:";
-      for (size_t i = 0; i < draft.size(); ++i) {
-          qDebug().noquote()
-              << QString("  draft[%1] id=%2 text='%3'")
-                    .arg(i)
-                    .arg(draft[i])
-                    .arg(tokenText(draft[i]));
-      }
-
-      qDebug().noquote() << "[MTP] Target result:";
-      for (size_t i = 0; i < accepted_ids.size(); ++i) {
-          qDebug().noquote()
-              << QString("  result[%1] id=%2 text='%3'")
-                    .arg(i)
-                    .arg(accepted_ids[i])
-                    .arg(tokenText(accepted_ids[i]));
-      }    
-
-      const int32_t n_vocab = llama_vocab_n_tokens(vocab);
-
-      qDebug() << "[MTP] verification:"
-             << "batch =" << batch_tgt.size()
-             << "draft =" << draft.size()
-             << "accepted =" << accepted_ids.size()
-             << "n_vocab =" << n_vocab;
-
-      //for (int i = 0; i <= static_cast<int>(draft.size()); ++i) {
-      //    const float * logits = llama_get_logits_ith(context, i);
-      //    qDebug() << "[MTP] logits[" << i << "] =" 
-      //            << (logits != nullptr);
-      //}
-
-      QString draftIds;
-      for (const auto id : draft) {
-          draftIds += QString::number(id) + " ";
-      }
-
-      QString acceptedIds;
-      for (const auto id : accepted_ids) {
-          acceptedIds += QString::number(id) + " ";
-      }
-
-      qDebug() << "[MTP] draft IDs:" << draftIds;
-      qDebug() << "[MTP] accepted IDs:" << acceptedIds;    
-
-      if (accepted_ids.empty()) {
-          emit generationError(
-              QStringLiteral("No tokens accepted in speculative step"));
-          return;
-      }
-
-      // Сообщаем speculative subsystem о принятых draft-токенах.
-      common_speculative_accept(
-          spec,
-          seq_id,
-          static_cast<uint16_t>(accepted_ids.size() - 1));
-
-      // Обновляем историю и последний токен.
-      for (size_t i = 0; i < accepted_ids.size(); ++i) {
-          prompt_tokens.push_back(id_last);
-          id_last = accepted_ids[i];
-
-          if (handleAcceptedToken(id_last, full, pending, nGen)) {
-              finish_requested = true;
-              break;
-          }
-      }
-
-      // Учитываем только принятые draft-токены.
-      n_past += static_cast<int>(accepted_ids.size()) - 1;
-
-      //draft.clear();
-      // // Удаляем из KV cache отвергнутые токены.
-      // auto * mem_tgt = llama_get_memory(context);
-      // llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1);
-      // if (spec_init) {   // draft-KV откатываем только в MTP-режиме
-      //   auto * mem_dft = llama_get_memory(spec_init->context());
-      //   llama_memory_seq_rm(mem_dft, seq_id, n_past, -1);
-      // }
-
-      draft.clear();
-      // Удаляем из KV cache отвергнутые токены. Отказ отката на
-      // рекуррентных моделях оставляет испорченное состояние —
-      // продолжать нельзя, поэтому обрываем ход.
-      auto * mem_tgt = llama_get_memory(context);
-      if (!llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1)) {
-        qWarning() << "[SilverBrain] Target rollback REFUSED at n_past ="
-                   << n_past << ", n_rs_seq =" << llama_n_rs_seq(context)
-                   << "- stopping generation to avoid corrupted state";
-        break;
-      }
-      if (spec_init && spec_init->context()) {   // draft-KV только в MTP
-        auto * mem_dft = llama_get_memory(spec_init->context());
-        if (!llama_memory_seq_rm(mem_dft, seq_id, n_past, -1))
-          qWarning() << "[SilverBrain] Draft rollback REFUSED at n_past ="
-                     << n_past;
-      }
-
-      emitGenerationStats(nGen, genStart);
-      
-      if (finish_requested)
-        break;
-    } // while (nGen < kMaxNewTokens
-
-
-    qDebug() << "[SilverBrain] Speculative decoding completed. Generated"
-             << nGen << "tokens";
-  } else {
-    // --- ВЕТКА ОБЫЧНОЙ ГЕНЕРАЦИИ ---
-    bool finish_requested = false;
-    for (int i = 0; i < kMaxNewTokens; ++i) {
-      if (stopRequested.load()) {
-        fprintf(stderr, "[Generation] Stop requested by user, i=%d\n", i);
-        stopRequested.store(false);
-        finish_requested = true;
-        break;
-      }
-
-      llama_token tok = common_sampler_sample(sampler, context, -1);
-      common_sampler_accept(sampler, tok, true);
-
-      if (handleAcceptedToken(tok, full, pending, nGen)) {
-        finish_requested = true;
-        break;
-      }
-
-      if (!decodeTokens(context, &tok, 1, nextPos)) {
-        emit generationError(QStringLiteral("llama_process failed"));
-        finish_requested = true;
+    if (!ensureLoaded())
         return;
-      }
-      ++nextPos;
-      emitGenerationStats(nGen, genStart);
+
+    // 1. Инициализация сэмплера
+    if (sampler)
+        common_sampler_free(sampler);
+
+    common_params_sampling samplingParams;
+    samplingParams.temp = temperature;
+    samplingParams.penalty_repeat = repeatPenalty;
+    samplingParams.penalty_freq = frequencyPenalty;
+    samplingParams.penalty_present = presencePenalty;
+    samplingParams.samplers.clear();
+
+    if (repeatPenalty != 1.0f || presencePenalty != 0.0f || frequencyPenalty != 0.0f) {
+        samplingParams.samplers.push_back(COMMON_SAMPLER_TYPE_PENALTIES);
     }
-    if (finish_requested) {
-      qDebug() << "[SilverBrain] Generation finished. nGen =" << nGen;
+    samplingParams.samplers.push_back(COMMON_SAMPLER_TYPE_TEMPERATURE);
+    sampler = common_sampler_init(model, samplingParams);
+
+    // 2. Подготовка состояния генерации
+    // ИСПРАВЛЕНИЕ: Добавляем в историю только если промпт не пустой, и делаем это ОДИН раз.
+    std::string userText = prompt.toStdString();
+    if (!prompt.isEmpty()) {
+        history.emplace_back("user", userText);
+    }
+    
+    stopRequested.store(false);
+
+    const int32_t nCtx = static_cast<int32_t>(llama_n_ctx(context));
+    llama_pos nextPos = usedTokens(context);
+    int32_t nPromptTokens = 0;
+    double promptSec = 0.0;
+
+    const auto promptStart = std::chrono::steady_clock::now();
+    const auto genStart = std::chrono::steady_clock::now();
+
+    mtmd_bitmap *bmp = nullptr;
+    bool hasImage = !imagePath.isEmpty();
+    llama_seq_id seq_id = 0;
+    llama_token id_last = 0;
+    llama_tokens prompt_tokens;
+
+    // 3. Обработка промпта (выбор ветки)
+    bool promptOk = false;
+    if (hasImage) {
+        promptOk = processImagePrompt(imagePath, userText, nCtx, nextPos,
+                                      nPromptTokens, promptSec, promptStart, bmp);
     } else {
-      qDebug()
-          << "[SilverBrain] Generation finished after reaching max tokens.";
-      const QString fallback = QStringLiteral("\n\nSorry, I don't know.");
-
-      full += "\n</think>";
-      full += fallback.toStdString();
-
-      think = false;
-      m_rawAccum.clear();
-
-      emit tokenReceived(fallback);
+        promptOk = processTextPrompt(userText, nCtx, nextPos, nPromptTokens,
+                                     promptSec, promptStart,
+                                     spec ? &prompt_tokens : nullptr,
+                                     spec ? &id_last : nullptr);
     }
-  }
-//  qDebug() << "[DEBUG FINAL FULL]" << QString::fromStdString(full);
-  // 5. Финализация
-  finalizeGeneration(full, pending, nGen, genStart);
+
+    if (!promptOk)
+        return; // Ошибка уже заэмитчена внутри функций
+
+    // 4. Цикл генерации
+    std::string full;
+    std::string pending;
+    channelHold.clear();
+    int nGen = 0;
+    bool finish_requested = false; // Вынесли объявление выше, чтобы использовать в обеих ветках
+
+    if (spec) {
+        // --- ВЕТКА SPECULATIVE DECODING ---
+        qDebug() << "[SilverBrain] Using speculative decoding, mode ="
+                 << (m_activeMode == SpecMode::Mtp ? "MTP" : "ngram-simple");
+
+        if (prompt_tokens.empty()) {
+            emit generationError(
+                QStringLiteral("Failed to prepare prompt for speculative decoding"));
+            return;
+        }
+
+        common_speculative_begin(spec, seq_id, prompt_tokens);
+
+        llama_tokens draft;
+        int n_past = static_cast<int>(prompt_tokens.size());
+        
+        while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested) {
+            const int32_t rsBudget = llama_n_rs_seq(context) - 2;
+            int n_draft_max = std::max(
+                std::min({nCtx - n_past - 2, kMaxNewTokens - nGen - 1, rsBudget}), 0
+            );
+            common_speculative_get_draft_params(spec, seq_id) = {
+                true, n_draft_max, n_past, id_last, &prompt_tokens, &draft};
+
+            llama_pos dft_pos_max_before = 0;
+            llama_memory_t mem_dft = nullptr;
+            if (spec_init) {   // только MTP имеет draft-контекст
+                mem_dft = llama_get_memory(spec_init->context());
+                dft_pos_max_before = llama_memory_seq_pos_max(mem_dft, seq_id);
+            }
+            common_speculative_draft(spec);
+            
+            // Откатываем draft-KV к состоянию до генерации черновика
+            if (spec_init && dft_pos_max_before >= 0) {
+                llama_memory_seq_rm(mem_dft, seq_id, dft_pos_max_before + 1, -1);
+            }
+
+            common_batch batch_tgt(context);
+            batch_tgt.add(id_last, n_past++, seq_id, true);
+
+            for (size_t i = 0; i < draft.size(); ++i) {
+                batch_tgt.add(draft[i], n_past + static_cast<int>(i), seq_id, true);
+            }
+
+            if (llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch_tgt.get()) != 0) {
+                emit generationError(QStringLiteral("Speculative verification failed"));
+                return;
+            }
+            
+            if (spec_init && !common_speculative_process(spec, batch_tgt)) {
+                emit generationError(QStringLiteral("Speculative batch processing failed"));
+                return;
+            }
+
+            std::vector<int> idxs;
+            idxs.reserve(draft.size() + 1);
+            for (size_t i = 0; i <= draft.size(); ++i) {
+                idxs.push_back(static_cast<int>(i));
+            }
+
+            auto accepted_ids = common_sampler_sample_and_accept_n(
+                sampler, context, idxs, draft, false);
+
+            if (accepted_ids.empty()) {
+                emit generationError(QStringLiteral("No tokens accepted in speculative step"));
+                return;
+            }
+
+            // Сообщаем speculative subsystem о принятых draft-токенах.
+            common_speculative_accept(spec, seq_id, static_cast<uint16_t>(accepted_ids.size() - 1));
+
+            // Обновляем историю и последний токен.
+            for (size_t i = 0; i < accepted_ids.size(); ++i) {
+                prompt_tokens.push_back(id_last);
+                id_last = accepted_ids[i];
+
+                if (handleAcceptedToken(id_last, full, pending, nGen)) {
+                    finish_requested = true;
+                    break;
+                }
+
+                // === НОВАЯ ЛОГИКА: ПРОВЕРКА НА TOOL CALL (SPECULATIVE) ===
+                QString toolName, toolArgs;
+                if (checkForToolCall(full, toolName, toolArgs)) {
+                    qDebug() << "[SilverBrain] Tool call detected (Speculative):" << toolName << toolArgs;
+                    emit toolCallRequested(toolName, toolArgs);
+                    finish_requested = true;
+                    break; // Прерываем внутренний цикл, внешний прервется из-за !finish_requested
+                }
+                // ============================================================
+            }
+
+            // Учитываем только принятые draft-токены.
+            n_past += static_cast<int>(accepted_ids.size()) - 1;
+            draft.clear();
+
+            // Удаляем из KV cache отвергнутые токены.
+            auto * mem_tgt = llama_get_memory(context);
+            if (!llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1)) {
+                qWarning() << "[SilverBrain] Target rollback REFUSED at n_past ="
+                           << n_past << ", n_rs_seq =" << llama_n_rs_seq(context)
+                           << "- stopping generation to avoid corrupted state";
+                break;
+            }
+            if (spec_init && spec_init->context()) {
+                auto * mem_dft = llama_get_memory(spec_init->context());
+                if (!llama_memory_seq_rm(mem_dft, seq_id, n_past, -1))
+                    qWarning() << "[SilverBrain] Draft rollback REFUSED at n_past =" << n_past;
+            }
+
+            emitGenerationStats(nGen, genStart);
+        } // while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested)
+
+        qDebug() << "[SilverBrain] Speculative decoding completed. Generated" << nGen << "tokens";
+        
+    } else {
+        // --- ВЕТКА ОБЫЧНОЙ ГЕНЕРАЦИИ ---
+        for (int i = 0; i < kMaxNewTokens; ++i) {
+            if (stopRequested.load()) {
+                fprintf(stderr, "[Generation] Stop requested by user, i=%d\n", i);
+                stopRequested.store(false);
+                finish_requested = true;
+                break;
+            }
+
+            llama_token tok = common_sampler_sample(sampler, context, -1);
+            common_sampler_accept(sampler, tok, true);
+
+            if (handleAcceptedToken(tok, full, pending, nGen)) {
+                finish_requested = true;
+                break;
+            }
+
+            // === НОВАЯ ЛОГИКА: ПРОВЕРКА НА TOOL CALL (STANDARD) ===
+            QString toolName, toolArgs;
+            if (checkForToolCall(full, toolName, toolArgs)) {
+                qDebug() << "[SilverBrain] Tool call detected (Standard):" << toolName << toolArgs;
+                emit toolCallRequested(toolName, toolArgs);
+                finish_requested = true;
+                break;
+            }
+            // ========================================================
+
+            if (!decodeTokens(context, &tok, 1, nextPos)) {
+                emit generationError(QStringLiteral("llama_process failed"));
+                finish_requested = true;
+                break;
+            }
+            ++nextPos;
+            emitGenerationStats(nGen, genStart);
+        }
+        
+        if (!finish_requested) {
+            qDebug() << "[SilverBrain] Generation finished after reaching max tokens.";
+            const QString fallback = QStringLiteral("\n\nSorry, I don't know.");
+            full += "\n</think>";
+            full += fallback.toStdString();
+            think = false;
+            m_rawAccum.clear();
+            emit tokenReceived(fallback);
+        } else {
+            qDebug() << "[SilverBrain] Generation finished (stop/tool call). nGen =" << nGen;
+        }
+    }
+
+    // 5. Финализация
+    finalizeGeneration(full, pending, nGen, genStart);
 }
 
 bool LlamaWorker::saveHistory(const QString &path) {
@@ -1271,66 +1185,53 @@ bool LlamaWorker::saveHistory(const QString &path) {
     o["text"] = QString::fromStdString(m.second);
     arr.append(o);
   }
+  qDebug() << "[SilverBrain] saveHistory called:" << path;
   QJsonObject root;
+  root["version"] = 1; // должен совпадать с проверкой в loadHistory
   root["messages"] = arr;
-  const QByteArray raw = QJsonDocument(root).toJson(QJsonDocument::Indented);
-
-  // Уровень 9 — максимум сжатия; история пишется редко, секунда на файл
-  // не страшна. Если захочется быстрее — поставьте 1.
-  const QByteArray packed = qCompress(raw, 9);
 
   QFile f(path);
   if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     emit historySaved(false);
     return false;
   }
-  f.write(kMagic, 4);
-  f.putChar(static_cast<char>(kFormatVersion));
-  f.write(packed);
+  f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
   f.close();
 
   emit historySaved(true);
   return true;
 }
 
+
 bool LlamaWorker::loadHistory(const QString &path) {
   QFile f(path);
-  if (!f.open(QIODevice::ReadOnly)) {
-    emit historySaved(false);
+  if (!f.open(QIODevice::ReadOnly))
     return false;
-  }
-  const QByteArray blob = f.readAll();
-  f.close();
 
-  QByteArray raw;
-  if (blob.size() >= 5 && memcmp(blob.constData(), kMagic, 4) == 0) {
-    if (blob[4] != static_cast<char>(kFormatVersion)) {
-      emit historySaved(false);
-      emit generationError(
-          QStringLiteral("History file made by a newer version"));
-      return false;
-    }
-    raw = qUncompress(blob.mid(5));
-    if (raw.isEmpty()) { // битый файл или не наш поток
-      emit historySaved(false);
-      emit generationError(QStringLiteral("History file is corrupted"));
-      return false;
-    }
-  } else {
-    raw = blob; // старый .sb.json или JSON без рамки — читаем как есть
-  }
-
+  const QByteArray raw = f.readAll();
   QJsonParseError perr;
   const QJsonDocument doc = QJsonDocument::fromJson(raw, &perr);
-  if (doc.isNull()) {
-    emit historySaved(false);
+  if (doc.isNull() || !doc.isObject()) {
+    emit historyLoaded(false);
     emit generationError(
         QStringLiteral("Not a chat history file: %1").arg(perr.errorString()));
     return false;
   }
-  const auto arr = doc.object()["messages"].toArray();
+
+  // Пункт 3: версия нового JSON-формата
+  const QJsonObject root = doc.object();
+  const int ver = root["version"].toInt(1);
+  if (ver != 1) {
+    emit generationError(
+        QStringLiteral("Unsupported history version: %1").arg(ver));
+    emit historyLoaded(false);
+    return false;
+  }
+
+  const auto arr = root["messages"].toArray();
   if (arr.isEmpty()) {
-    emit historySaved(false);
+    emit generationError(QStringLiteral("History file contains no messages"));
+    emit historyLoaded(false);
     return false;
   }
 
@@ -1341,13 +1242,17 @@ bool LlamaWorker::loadHistory(const QString &path) {
     history.push_back({o["role"].toString().toStdString(),
                        o["text"].toString().toStdString()});
   }
-  if (history.empty() || history.front().first != "system")
+  if (history.front().first != "system")
     history.insert(history.begin(), kSystemMessage);
 
+  if (context)
+    llama_memory_clear(llama_get_memory(context), true);
+
   emit historyRestored(historyToVariant());
-  emit historySaved(true);
+  emit historyLoaded(true);
   return true;
 }
+
 
 QVariantList LlamaWorker::historyToVariant() const {
   QVariantList out;
@@ -1897,9 +1802,9 @@ void LlamaWorker::clearHistory() {
       common_sampler_reset(sampler);
   }
 
-  if (spec) {
-     common_speculative_reset(spec);
-  }
+  // if (spec) {
+  //    common_speculative_reset(spec);
+  // }
 
   if (spec_init && spec_init->context()) {
       llama_memory_clear(
@@ -1955,6 +1860,34 @@ bool LlamaWorker::decodeTokens(llama_context *ctx, const llama_token *tokens, in
   const int32_t r = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, b);
   llama_batch_ext_free(b);
   return r == 0;
+}
+
+bool LlamaWorker::checkForToolCall(const std::string &text, QString &name, QString &args) {
+    QString qText = QString::fromStdString(text);
+    int start = qText.indexOf("<tool_call>");
+    int end = qText.indexOf("</tool_call>");
+    
+    if (start != -1 && end != -1 && end > start) {
+        QString jsonStr = qText.mid(start + 11, end - start - 11).trimmed();
+        QJsonDocument doc = QJsonDocument::fromJson(jsonStr.toUtf8());
+        if (doc.isObject()) {
+            QJsonObject obj = doc.object();
+            name = obj["name"].toString();
+            // Передаем весь JSON аргументов, чтобы LlamaEngine мог их распарсить
+            args = jsonStr; 
+            return true;
+        }
+    }
+    return false;
+}
+
+void LlamaWorker::appendToolResult(const QString &toolName, const QString &result) {
+    // Формат, который llama.cpp корректно обработает через llama_chat_apply_template для Qwen
+    history.emplace_back("tool", result.toStdString());
+    
+    // Сбрасываем внутренние флаги состояния перед новой генерацией
+    think = false;
+    m_rawAccum.clear();
 }
 
 // ============================ LlamaEngine ==================================
@@ -2019,13 +1952,6 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
               emit mtpAvailableChanged();
             }
           });
-  // connect(m_worker, &LlamaWorker::mtpEnabledChanged, this,
-  //         [this](bool enabled) {
-  //           if (m_mtpEnabled != enabled) {
-  //             m_mtpEnabled = enabled;
-  //             emit mtpEnabledChanged();
-  //           }
-  //         });
 
   connect(m_worker, &LlamaWorker::specModeActiveChanged, this,
           [this](int mode) {
@@ -2043,9 +1969,8 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
               emit speculationModeChanged();
             }
           });
-        
+  connect(m_worker, &LlamaWorker::toolCallRequested, this, &LlamaEngine::onToolCallRequested);      
       
-
   m_thread.start();
 }
 
@@ -2070,15 +1995,20 @@ void LlamaEngine::onWorkFinished() {
 }
 
 void LlamaEngine::generateAsync(const QString &prompt) {
-  if (m_busy || prompt.isEmpty())
-    return;
-  m_busy = true;
+    if (m_busy) return; // Убрали проверку prompt.isEmpty(), чтобы разрешить resume
+    
+    m_busy = true;
+    emit busyChanged();
+    // Пустой промпт будет передан в воркер как сигнал "возобновить"
+    emit generateRequested(prompt, m_imagePath, m_temperature, m_repeatPenalty,
+                           m_presencePenalty, m_frequencyPenalty);
+    m_imagePath.clear();
+    emit imagePathChanged();
+}
 
-  emit busyChanged();
-  emit generateRequested(prompt, m_imagePath, m_temperature, m_repeatPenalty,
-                         m_presencePenalty, m_frequencyPenalty);
-  m_imagePath.clear();
-  emit imagePathChanged();
+// Новый метод для вызова после выполнения инструмента
+void LlamaEngine::resumeGeneration() {
+    generateAsync(""); // Пустая строка = режим возобновления
 }
 
 void LlamaEngine::clearHistory() { emit clearHistoryRequested(); }
@@ -2127,12 +2057,15 @@ static QString contextFilePath() {
 }
 
 void LlamaEngine::saveHistoryAs(const QUrl &url) {
-  if (m_busy) // не сохраняем посреди генерации — история меняется на ходу
+  if (m_busy)
     return;
   const QString path = url.toLocalFile();
-  if (!path.isEmpty())
-    emit saveHistoryRequested(path);
+  qDebug() << "[SilverBrain] save path:" << path;
+  if (path.isEmpty())
+    return;
+  emit saveHistoryRequested(path);
 }
+
 
 void LlamaEngine::loadHistoryFrom(const QUrl &url) {
   if (m_busy)
@@ -2150,3 +2083,55 @@ void LlamaEngine::setSpeculationMode(int mode) {
   emit speculationRequested(mode);
 }
 
+void LlamaEngine::onToolCallRequested(const QString &name, const QString &argumentsJson) {
+    if (name == "read_file") {
+        QJsonDocument doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
+        QJsonObject args = doc.object();
+        
+        QString path = args["path"].toString();
+        int offset = args["offset"].toInt(0);
+        int limit = args["limit"].toInt(512 * 1024);
+
+        // Выполняем чтение (можно адаптировать ваш текущий readFile для поддержки offset/limit)
+        QString result = readFileChunked(path, offset, limit); 
+        
+        // Добавляем результат в историю
+        m_worker->appendToolResult(name, result);
+        
+        // Возобновляем генерацию
+        resumeGenerationAfterTool();
+    } else {
+        m_worker->appendToolResult(name, "Ошибка: неизвестный инструмент '" + name + "'");
+        resumeGenerationAfterTool();
+    }
+}
+
+void LlamaEngine::resumeGenerationAfterTool() {
+    if (m_busy) return;
+    m_busy = true;
+    emit busyChanged();
+    // Вызываем метод воркера, который генерирует ответ на основе обновленной истории
+    m_worker->generateFromHistory(); 
+}
+
+QString LlamaEngine::readFileChunked(const QString &path, int offset, int limit) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return QStringLiteral("Ошибка: не удалось открыть файл %1").arg(path);
+    }
+    
+    qint64 fileSize = f.size();
+    if (offset >= fileSize) {
+        return QStringLiteral("Информация: достигнут конец файла.");
+    }
+    
+    f.seek(offset);
+    QByteArray data = f.read(limit);
+    
+    QString name = QFileInfo(path).fileName();
+    return QStringLiteral("📎 **Файл: %1** (смещение: %2, прочитано: %3 байт)\n```\n%4\n```")
+        .arg(name)
+        .arg(offset)
+        .arg(data.size())
+        .arg(QString::fromUtf8(data));
+}
