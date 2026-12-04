@@ -1059,7 +1059,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
               true);
       }
       fprintf(stderr,
-          "\n[DEBUG-BATCH] mode=%s n_tokens=%zu n_past=%d\n",
+          "\n[DEBUG-BATCH] mode=%s n_tokens=%d n_past=%d\n",
           m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
           batch_tgt.size(),
           n_past);
@@ -1652,7 +1652,7 @@ bool LlamaWorker::processTextPrompt(
 
             // Сначала target.
             fprintf(stderr,
-                "\n[DEBUG-BATCH] mode=%s n_tokens=%zu nTok=%d\n",
+                "\n[DEBUG-BATCH] mode=%s n_tokens=%d nTok=%d\n",
                 m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
                 batch_prompt.size(),
                 nTok);
