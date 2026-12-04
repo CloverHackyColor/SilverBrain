@@ -107,25 +107,29 @@ ApplicationWindow {
                 id: saveDialog
                 fileMode: FileDialog.SaveFile
                 title: "Save history"
-                nameFilters: ["SilverBrain chat (*.sbc)"]
-                defaultSuffix: "sbc"
+                nameFilters: ["SilverBrain chat (*.json)"]
+                defaultSuffix: "json"
                 //currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
                 folder: Qt.resolvedUrl(StandardPaths.writableLocation(StandardPaths.DocumentsLocation))
                 onAccepted: {
-                    silverBrain.saveHistoryAs(currentFile)
-                    console.log("Saving history to:", currentFile)
+                    var f = (typeof currentFile !== 'undefined' && currentFile)
+                            ? currentFile : file
+                    silverBrain.saveHistoryAs(f)
+                    console.log("Saving history to:", f)
                 }
             }
             FileDialog {
                 id: loadDialog
                 fileMode: FileDialog.OpenFile
                 title: "Load history"
-                nameFilters: ["SilverBrain chat (*.sbc)"]
+                nameFilters: ["SilverBrain chat (*.json)"]
                 //currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
                 folder: Qt.resolvedUrl(StandardPaths.writableLocation(StandardPaths.DocumentsLocation))
                 onAccepted: {
-                    silverBrain.loadHistoryFrom(currentFile)
-                    console.log("Load history from:", currentFile)
+                    var f = (typeof currentFile !== 'undefined' && currentFile)
+                            ? currentFile : file
+                    silverBrain.loadHistoryFrom(f)
+                    console.log("Load history from:", f)
                 }
             }
 
@@ -134,7 +138,7 @@ ApplicationWindow {
                 title: "Choose project folder to index"
                 onAccepted: {
                     //silverBrain.projectPath = selectedFolder.toLocalFile()
-                    silverBrain.projectPath = localPath(folder)
+                    silverBrain.projectPath = getLocalPath(folder)
                     silverBrain.buildIndex()
                 }
             }
@@ -156,6 +160,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Button {
                     text: "Save ctx"
+                    enabled: !silverBrain.busy
                     onClicked: saveDialog.open()
                 }
                 Button {
@@ -398,6 +403,7 @@ ApplicationWindow {
                                 isUser: model.role === "user"
                                 messageText: model.text
                                 reasoningText: model.reasoning
+                                streaming: model.streaming
                             }
                         }
                         Component {
@@ -527,11 +533,11 @@ ApplicationWindow {
         chatModel.addMessage("user", message)
         // Пустой ответ ассистента: в него будет стримиться текст по токенам
         chatModel.addMessage("assistant", "")
-
+        chatModel.markStreaming()
         inputField.text = ""
         silverBrain.generateAsync(message)
     }
-
+/*
     function localPath(url) {
         var path = decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
         if (Qt.platform.os === "windows" &&
@@ -540,7 +546,7 @@ ApplicationWindow {
         }
         return path
     }
-
+*/
     Connections {
         target: silverBrain
         function onLoadProgressChanged() {
@@ -569,12 +575,15 @@ ApplicationWindow {
             // Очищаем статистику после завершения
             generationStats.currentTokens = 0
             generationStats.currentSpeed = "0.0"
+            chatModel.finishStreaming()
         }
         function onGenerationError(message) {
+            chatModel.finishStreaming()
             chatModel.appendToLast("[Error] " + message)
             promptBar.visible = false
             promptBar.value = 0
             generationStats.currentTokens = 0
+            
         }
         function onHistoryRestored(msgs) {
             chatModel.clear()
@@ -599,6 +608,10 @@ ApplicationWindow {
 
         function onHistorySaved(ok) {
             statusLabel.text = ok ? qsTr("History is saved") : qsTr("Saving error");
+        }
+        function onHistoryLoaded(ok) {
+            statusLabel.text = ok ? qsTr("History is loaded")
+                                  : qsTr("Loading error")
         }
 
     }

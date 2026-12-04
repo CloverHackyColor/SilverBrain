@@ -67,11 +67,6 @@ int32_t usedTokens(llama_context *ctx) {
   return pmax < 0 ? 0 : static_cast<int32_t>(pmax) + 1;
 }
 
-
-
-constexpr char kMagic[4] = {'S', 'B', 'C', 'Z'}; // SilverBrain Compressed
-constexpr uint8_t kFormatVersion = 1;
-
 } // namespace
 
 namespace MmprojAutoDetect {
@@ -1059,7 +1054,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
               true);
       }
       fprintf(stderr,
-          "\n[DEBUG-BATCH] mode=%s n_tokens=%zu n_past=%d\n",
+          "\n[DEBUG-BATCH] mode=%s n_tokens=%d n_past=%d\n",
           m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
           batch_tgt.size(),
           n_past);
@@ -1241,66 +1236,53 @@ bool LlamaWorker::saveHistory(const QString &path) {
     o["text"] = QString::fromStdString(m.second);
     arr.append(o);
   }
+  qDebug() << "[SilverBrain] saveHistory called:" << path;
   QJsonObject root;
+  root["version"] = 1; // должен совпадать с проверкой в loadHistory
   root["messages"] = arr;
-  const QByteArray raw = QJsonDocument(root).toJson(QJsonDocument::Indented);
-
-  // Уровень 9 — максимум сжатия; история пишется редко, секунда на файл
-  // не страшна. Если захочется быстрее — поставьте 1.
-  const QByteArray packed = qCompress(raw, 9);
 
   QFile f(path);
   if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     emit historySaved(false);
     return false;
   }
-  f.write(kMagic, 4);
-  f.putChar(static_cast<char>(kFormatVersion));
-  f.write(packed);
+  f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
   f.close();
 
   emit historySaved(true);
   return true;
 }
 
+
 bool LlamaWorker::loadHistory(const QString &path) {
   QFile f(path);
-  if (!f.open(QIODevice::ReadOnly)) {
-    emit historySaved(false);
+  if (!f.open(QIODevice::ReadOnly))
     return false;
-  }
-  const QByteArray blob = f.readAll();
-  f.close();
 
-  QByteArray raw;
-  if (blob.size() >= 5 && memcmp(blob.constData(), kMagic, 4) == 0) {
-    if (blob[4] != static_cast<char>(kFormatVersion)) {
-      emit historySaved(false);
-      emit generationError(
-          QStringLiteral("History file made by a newer version"));
-      return false;
-    }
-    raw = qUncompress(blob.mid(5));
-    if (raw.isEmpty()) { // битый файл или не наш поток
-      emit historySaved(false);
-      emit generationError(QStringLiteral("History file is corrupted"));
-      return false;
-    }
-  } else {
-    raw = blob; // старый .sb.json или JSON без рамки — читаем как есть
-  }
-
+  const QByteArray raw = f.readAll();
   QJsonParseError perr;
   const QJsonDocument doc = QJsonDocument::fromJson(raw, &perr);
-  if (doc.isNull()) {
-    emit historySaved(false);
+  if (doc.isNull() || !doc.isObject()) {
+    emit historyLoaded(false);
     emit generationError(
         QStringLiteral("Not a chat history file: %1").arg(perr.errorString()));
     return false;
   }
-  const auto arr = doc.object()["messages"].toArray();
+
+  // Пункт 3: версия нового JSON-формата
+  const QJsonObject root = doc.object();
+  const int ver = root["version"].toInt(1);
+  if (ver != 1) {
+    emit generationError(
+        QStringLiteral("Unsupported history version: %1").arg(ver));
+    emit historyLoaded(false);
+    return false;
+  }
+
+  const auto arr = root["messages"].toArray();
   if (arr.isEmpty()) {
-    emit historySaved(false);
+    emit generationError(QStringLiteral("History file contains no messages"));
+    emit historyLoaded(false);
     return false;
   }
 
@@ -1311,13 +1293,17 @@ bool LlamaWorker::loadHistory(const QString &path) {
     history.push_back({o["role"].toString().toStdString(),
                        o["text"].toString().toStdString()});
   }
-  if (history.empty() || history.front().first != "system")
+  if (history.front().first != "system")
     history.insert(history.begin(), kSystemMessage);
 
+  if (context)
+    llama_memory_clear(llama_get_memory(context), true);
+
   emit historyRestored(historyToVariant());
-  emit historySaved(true);
+  emit historyLoaded(true);
   return true;
 }
+
 
 QVariantList LlamaWorker::historyToVariant() const {
   QVariantList out;
@@ -1622,7 +1608,7 @@ bool LlamaWorker::processTextPrompt(
 
             // Сначала target.
             fprintf(stderr,
-                "\n[DEBUG-BATCH] mode=%s n_tokens=%zu nTok=%d\n",
+                "\n[DEBUG-BATCH] mode=%s n_tokens=%d nTok=%d\n",
                 m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
                 batch_prompt.size(),
                 nTok);
@@ -2080,12 +2066,15 @@ static QString contextFilePath() {
 }
 
 void LlamaEngine::saveHistoryAs(const QUrl &url) {
-  if (m_busy) // не сохраняем посреди генерации — история меняется на ходу
+  if (m_busy)
     return;
   const QString path = url.toLocalFile();
-  if (!path.isEmpty())
-    emit saveHistoryRequested(path);
+  qDebug() << "[SilverBrain] save path:" << path;
+  if (path.isEmpty())
+    return;
+  emit saveHistoryRequested(path);
 }
+
 
 void LlamaEngine::loadHistoryFrom(const QUrl &url) {
   if (m_busy)

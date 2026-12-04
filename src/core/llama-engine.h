@@ -68,6 +68,7 @@ signals:
   void statsAppended(const QString &line); // строка статистики хода
   void historySaved(bool ok);
   void historyRestored(const QVariantList &messages);
+  void historyLoaded(bool ok);
   void tokensGenerated(int count);
   void mtpAvailableChanged(bool available);
   //void mtpEnabledChanged(bool enabled);
@@ -211,6 +212,7 @@ public:
   Q_INVOKABLE void loadHistoryFrom(const QUrl &url);
   //Q_INVOKABLE void setMtpEnabled(bool on);
   Q_INVOKABLE void setSpeculationMode(int mode);
+
 
   bool busy() const { return m_busy; }
   bool loading() const { return m_loading; }
