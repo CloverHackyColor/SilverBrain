@@ -102,6 +102,27 @@ ApplicationWindow {
                     return Math.min(to, Math.max(from, Math.round(Math.log2(n))))
                 }
             }
+            Button {
+                id: reloadModelBtn
+                Layout.fillWidth: true
+                text: silverBrain.loading ? "Reloading..." : "Reload model\n after ctx change"
+                enabled: !silverBrain.busy && !silverBrain.loading && selectedModelPath !== ""
+
+                onClicked: {
+                    statusLabel.text = "Reloading model..."
+                    silverBrain.reloadModel()
+                }
+
+                background: Rectangle {
+                    radius: 6
+                    color: parent.enabled ? (parent.hovered ? "#d8d4cc" : "#e7e4de") : "#f0eeea"
+                }
+                contentItem: Text {
+                    text: parent.text
+                    color: parent.enabled ? "#26251f" : "#a09d94"
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
 
             FileDialog {
                 id: saveDialog
@@ -550,7 +571,7 @@ ApplicationWindow {
     Connections {
         target: silverBrain
         function onLoadProgressChanged() {
-            if (llamaEngine.loading)
+            if (silverBrain.loading)
                 statusLabel.text = "Model loading...: " +
                     Math.round(silverBrain.loadProgress * 100) + "%"
         }

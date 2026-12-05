@@ -59,7 +59,7 @@ public:
     m_llm->loadHistoryFrom(url);
   }
   Q_INVOKABLE void ask(const QString &prompt);
-  //Q_INVOKABLE void setMtpEnabled(bool on) { m_llm->setMtpEnabled(on); }
+  Q_INVOKABLE void reloadModel() { m_llm->reloadModel(); }
 
   // Управление индексом
   Q_INVOKABLE void buildIndex();
@@ -125,6 +125,7 @@ signals:
   void contextFree(int cellsLeft);
   void statsAppended(QString line);
   void historySaved(bool ok);
+  void historyLoaded(bool ok); 
 
   void mtpAvailableChanged();
   // void mtpEnabledChanged();
@@ -141,7 +142,7 @@ signals:
                            const QString &indexPath);
 
 private slots:
-  void onLlmModelLoaded(bool ok, const QString &error);
+//  void onLlmModelLoaded(bool ok, const QString &error);
   void onEmbeddingModelLoaded(bool, const QString &);
   void onRetrievalFinished(const QStringList &relevantChunks);
   void onRetrievalError(const QString &error);

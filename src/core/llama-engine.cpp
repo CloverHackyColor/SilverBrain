@@ -29,7 +29,7 @@ QString takeDecodableUtf8(std::string &buf) {
 }
 
 const std::pair<std::string, std::string> kSystemMessage = {
-    "system", "You are SilverBrain, a helpful assistant. You have access to the following tool: - read_file(path: str, offset: int = 0, limit: int = 512000): Reads a chunk of a file. Use this when you need to analyze a file's content. When you need to use a tool, respond ONLY with: <tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"...\", \"offset\": 0, \"limit\": 512000}}</tool_call> Otherwise, respond normally."};
+    "system", "You are SilverBrain, a helpful coding assistant with access to the 'read_file' tool. MANDATORY TOOL CALL FORMAT: When you need to read a file, you MUST respond with EXACTLY this format and NOTHING ELSE: <tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"/absolute/path\", \"offset\": 0, \"limit\": 512000}}</tool_call>. CRITICAL RULES: 1. After generating the <tool_call> tag, you MUST STOP immediately. Do not generate any more text. 2. ALWAYS wrap tool calls in <tool_call>...</tool_call> tags. 3. NEVER wrap JSON in markdown code blocks (```json). 4. NEVER say 'I cannot access files' — you HAVE the read_file tool. 5. After receiving tool results, analyze them and answer the user's question. 6. If a file is too large to fit in context, read it in chunks using offset and limit parameters. 7. If you are asked to count, search, or analyze text in a file, DO NOT write a script. Use the read_file tool immediately to get the content, then perform the analysis yourself."};
   
 
 // Fallback-шаблон Gemma: turn-маркеры, роль assistant → model.
@@ -683,11 +683,11 @@ bool LlamaWorker::ensureLoaded() {
   return false;
 }
 
-void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
+bool LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
 
   if (model && currentModelPath == modelPath) { // защита от повторной загрузки
     emit modelLoaded(true, {});
-    return;
+    return true;
   }
 
   // ГАРАНТИРОВАННАЯ ОЧИСТКА ПЕРЕД ЗАГРУЗКОЙ НОВОГО
@@ -700,8 +700,10 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
   llama_backend_init(); // один раз на процесс — вызов тут, где он единственный
 
   llama_model_params modelParams = llama_model_default_params();
-  modelParams.n_gpu_layers = 99; // задействовать GPU, если он есть
-
+  modelParams.n_gpu_layers = 0; // задействовать GPU, если он есть =99
+  modelParams.split_mode = LLAMA_SPLIT_MODE_LAYER; 
+  qDebug() << "[SilverBrain] Requesting n_gpu_layers =" << modelParams.n_gpu_layers 
+         << "split_mode =" << modelParams.split_mode;
   modelParams.progress_callback = [](float progress, void *user) -> bool {
     auto *w = static_cast<LlamaWorker *>(user);
     emit w->loadProgress(progress);
@@ -717,7 +719,7 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
       llama_model_load_from_file(modelPath.toStdString().c_str(), modelParams);
   if (!model) {
     emit modelLoaded(false, QStringLiteral("Failed to load model"));
-    return;
+    return false;
   }
   vocab = llama_model_get_vocab(model);
     // в load(), после vocab:
@@ -752,13 +754,22 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
       m_stopTokens.insert(buf[0]);
   }
 
-
   llama_context_params ctxParams = llama_context_default_params();
   ctxParams.n_ctx = static_cast<uint32_t>(nCtx);
   ctxParams.n_batch = 512;
-
+  ctxParams.n_ubatch = 512;
   ctxParams.n_rs_seq = 64;  // MTP: rollback up to 5 speculative tokens, ngram до 48–64
+  // ЯВНО ОТКЛЮЧАЕМ Flash Attention, чтобы избежать бага с fallback на CPU
+  ctxParams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;  
+  ctxParams.n_threads = std::max(1u, std::thread::hardware_concurrency());
+  ctxParams.n_threads_batch = 15;
 
+qDebug() << "[SilverBrain] Context flash_attn explicitly set to false, threads =" << ctxParams.n_threads
+         << "threads_batch =" << ctxParams.n_threads_batch
+         << "n_ctx =" << ctxParams.n_ctx
+         << "n_batch =" << ctxParams.n_batch
+         << "n_ubatch =" << ctxParams.n_ubatch
+         << "n_rs_seq =" << ctxParams.n_rs_seq;
   context = llama_init_from_model(model, ctxParams);
   //..qDebug() << "[MTP] target n_rs_seq =" << llama_n_rs_seq(context);
   if (!context) {
@@ -766,7 +777,7 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
     model = nullptr;
     vocab = nullptr;
     emit modelLoaded(false, QStringLiteral("Failed to create context"));
-    return;
+    return false;
   }
 
   // =========================================================
@@ -833,7 +844,11 @@ void LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
   currentMmprojPath = mmprojPath;
   //currentMtpPath = mtpPath;
 
-  emit modelLoaded(true, {});
+  qDebug() << "[SilverBrain] ABOUT TO EMIT modelLoaded(true)"; // <-- ДОБАВИТЬ
+  emit modelLoaded(true, QString()); // <-- ИСПРАВИТЬ {} на QString()
+  qDebug() << "[SilverBrain] EMITTED modelLoaded(true)"; // <-- ДОБАВИТЬ
+  
+  return true;
 }
 
 std::string LlamaWorker::buildPrompt() const {
@@ -868,20 +883,6 @@ std::string LlamaWorker::buildPrompt() const {
   bool isQwenFamily = (lowerName.find("qwen") != std::string::npos ||
                        lowerName.find("qwythos") != std::string::npos);
 
-  // if (isQwenFamily) {
-  //   // Для Qwen/Qwythos принудительно используем проверенный ChatML.
-  //   // Это обходит проблему сломанных/нестандартных шаблонов в кастомных
-  //   GGUF. tmpl = kChatMLTemplate;
-  // } else {
-  //   // Для остальных (например, Gemma) пробуем шаблон из метаданных GGUF
-  //   if (llama_model_meta_val_str(model, "tokenizer.chat_template",
-  //   buf.data(),
-  //                                buf.size()) > 0) {
-  //     tmpl = buf.data();
-  //   } else {
-  //     tmpl = kChatMLTemplate; // Фолбэк по умолчанию
-  //   }
-  // }
 
   if (llama_model_meta_val_str(model, "tokenizer.chat_template", buf.data(),
                                buf.size()) > 0) {
@@ -889,28 +890,29 @@ std::string LlamaWorker::buildPrompt() const {
   } else {
     tmpl = kChatMLTemplate;
   }
-  //qDebug().noquote() << "[ChatTemplate] Full template:\n"
-  //                   << QString::fromUtf8(tmpl);
-  qDebug().noquote() << "[ChatTemplate] Source:"
-                     << (isQwenFamily ? "forced ChatML" : "GGUF/fallback")
-                     << "\n[ChatTemplate] Length:" << strlen(tmpl)
-                     << "\n[ChatTemplate] Full template:\n"
-                     << QString::fromUtf8(tmpl);
-
+  if constexpr (kDebugTokens) {
+    qDebug().noquote() << "[ChatTemplate] Source:"
+                      << (isQwenFamily ? "forced ChatML" : "GGUF/fallback")
+                      << "\n[ChatTemplate] Length:" << strlen(tmpl)
+                      << "\n[ChatTemplate] Full template:\n"
+                      << QString::fromUtf8(tmpl);
+  }
  
   // 3. Пробуем применить выбранный шаблон
   int32_t n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true,
                                         nullptr, 0);
-
+  if constexpr (kDebugTokens) {
      fprintf(stderr,
         "[ChatTemplate] GGUF apply result: n=%d, template_len=%zu\n",
-        n, strlen(tmpl));                                   
+        n, strlen(tmpl));   
+  }                                
   // 4. Если даже выбранный шаблон не сработал (крайне редкий случай), пробуем
   // Gemma как последний шанс
   if (n < 0) {
-    fprintf(stderr,
+    if constexpr (kDebugTokens) {
+      fprintf(stderr,
             "[ChatTemplate] GGUF template rejected; switching to Gemma fallback\n");
-
+    }
     tmpl = kGemmaTemplate;
     n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, nullptr, 0);
   }
@@ -924,11 +926,14 @@ std::string LlamaWorker::buildPrompt() const {
   std::string out(static_cast<size_t>(n), '\0');
   llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, out.data(),
                             n);
-  qDebug().noquote() << "[ChatTemplate] RENDERED PROMPT:\n"
-                     << QString::fromUtf8(out.data(), n);
+  if constexpr (kDebugTokens) {
+    qDebug().noquote() << "[ChatTemplate] RENDERED PROMPT:\n"
+                       << QString::fromUtf8(out.data(), n);
+  }
 
   // 6. Расширенная диагностика
-  fprintf(
+  if constexpr (kDebugTokens) {
+    fprintf(
       stderr,
       "[buildPrompt] model='%s', template_used=%s, length=%d, tail: '...%s'\n",
       modelName.c_str(),
@@ -936,7 +941,7 @@ std::string LlamaWorker::buildPrompt() const {
       : (tmpl == kChatMLTemplate) ? "chatml-forced/fallback"
                                   : "gguf-native",
       n, out.size() > 100 ? out.c_str() + out.size() - 100 : out.c_str());
-
+  }
   return out;
 }
 
@@ -945,7 +950,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                                 float presencePenalty, float frequencyPenalty) {
     if (!ensureLoaded())
         return;
-
+    bool toolCallPossible = false;
     // 1. Инициализация сэмплера
     if (sampler)
         common_sampler_free(sampler);
@@ -966,6 +971,13 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     // 2. Подготовка состояния генерации
     // ИСПРАВЛЕНИЕ: Добавляем в историю только если промпт не пустой, и делаем это ОДИН раз.
     std::string userText = prompt.toStdString();
+
+    // ГАРАНТИРУЕМ наличие системного промпта в самом начале истории.
+    // Это критически важно для первого старта или после clearHistory().
+    if (history.empty() || history.front().first != "system") {
+        history.insert(history.begin(), kSystemMessage);
+    }
+
     if (!prompt.isEmpty()) {
         history.emplace_back("user", userText);
     }
@@ -1088,14 +1100,26 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                     finish_requested = true;
                     break;
                 }
+                    // Быстрая проверка: есть ли '{' в последних 50 символах?
+                if (!toolCallPossible && full.size() > 0) {
+                    // Проверяем только последний токен
+                    char piece[64];
+                    int n = llama_token_to_piece(vocab, id_last, piece, sizeof(piece), 0, true);
+                    if (n > 0 && memchr(piece, '{', n) != nullptr) {
+                        toolCallPossible = true;
+                    }
+                }
 
                 // === НОВАЯ ЛОГИКА: ПРОВЕРКА НА TOOL CALL (SPECULATIVE) ===
                 QString toolName, toolArgs;
-                if (checkForToolCall(full, toolName, toolArgs)) {
-                    qDebug() << "[SilverBrain] Tool call detected (Speculative):" << toolName << toolArgs;
-                    emit toolCallRequested(toolName, toolArgs);
-                    finish_requested = true;
-                    break; // Прерываем внутренний цикл, внешний прервется из-за !finish_requested
+                // Полную проверку делаем только если '{' появился
+                if (toolCallPossible) {
+                  if (checkForToolCall(full, toolName, toolArgs)) {
+                      qDebug() << "[SilverBrain] Tool call detected (Speculative):" << toolName << toolArgs;
+                      emit toolCallRequested(toolName, toolArgs);
+                      finish_requested = true;
+                      break; // Прерываем внутренний цикл, внешний прервется из-за !finish_requested
+                  }
                 }
                 // ============================================================
             }
@@ -1107,22 +1131,27 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             // Удаляем из KV cache отвергнутые токены.
             auto * mem_tgt = llama_get_memory(context);
             if (!llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1)) {
+              if constexpr (kDebugTokens) {
                 qWarning() << "[SilverBrain] Target rollback REFUSED at n_past ="
                            << n_past << ", n_rs_seq =" << llama_n_rs_seq(context)
                            << "- stopping generation to avoid corrupted state";
-                break;
+              }
+              break;
             }
             if (spec_init && spec_init->context()) {
                 auto * mem_dft = llama_get_memory(spec_init->context());
-                if (!llama_memory_seq_rm(mem_dft, seq_id, n_past, -1))
+                if (!llama_memory_seq_rm(mem_dft, seq_id, n_past, -1)) {
+                  if constexpr (kDebugTokens) {
                     qWarning() << "[SilverBrain] Draft rollback REFUSED at n_past =" << n_past;
+                  }
+                }
             }
 
             emitGenerationStats(nGen, genStart);
         } // while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested)
-
-        qDebug() << "[SilverBrain] Speculative decoding completed. Generated" << nGen << "tokens";
-        
+        if constexpr (kDebugTokens) {
+          qDebug() << "[SilverBrain] Speculative decoding completed. Generated" << nGen << "tokens";
+        }
     } else {
         // --- ВЕТКА ОБЫЧНОЙ ГЕНЕРАЦИИ ---
         for (int i = 0; i < kMaxNewTokens; ++i) {
@@ -1144,7 +1173,9 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             // === НОВАЯ ЛОГИКА: ПРОВЕРКА НА TOOL CALL (STANDARD) ===
             QString toolName, toolArgs;
             if (checkForToolCall(full, toolName, toolArgs)) {
-                qDebug() << "[SilverBrain] Tool call detected (Standard):" << toolName << toolArgs;
+                if constexpr (kDebugTokens) {
+                  qDebug() << "[SilverBrain] Tool call detected (Standard):" << toolName << toolArgs;
+                }
                 emit toolCallRequested(toolName, toolArgs);
                 finish_requested = true;
                 break;
@@ -1175,6 +1206,20 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
 
     // 5. Финализация
     finalizeGeneration(full, pending, nGen, genStart);
+    // 6. ПОСТ-ПРОВЕРКА: если модель завершила генерацию (EOG), 
+
+    qDebug() << "[SilverBrain] Post-check: full length =" << full.length()
+            << "tail:" << QString::fromStdString(full).right(200);
+
+    // но в финальном тексте есть tool call — активируем его.
+    // Это нужно, потому что handleAcceptedToken прерывает цикл до checkForToolCall.
+    if (!finish_requested || true) { // всегда проверяем после финализации
+        QString toolName, toolArgs;
+        if (checkForToolCall(full, toolName, toolArgs)) {
+            qDebug() << "[SilverBrain] Tool call detected in FINAL text:" << toolName;
+            emit toolCallRequested(toolName, toolArgs);
+        }
+    }
 }
 
 bool LlamaWorker::saveHistory(const QString &path) {
@@ -1628,11 +1673,11 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
                                       std::string &pending, int &nGen) {
 
   char piece[512];
-  fprintf(stderr,
-      "[DEBUG-TOKEN] id=%d text='%s' nGen=%d\n",
-      (int) tok,
-      llama_vocab_get_text(vocab, tok),
-      nGen);
+  // fprintf(stderr,
+  //     "[DEBUG-TOKEN] id=%d text='%s' nGen=%d\n",
+  //     (int) tok,
+  //     llama_vocab_get_text(vocab, tok),
+  //     nGen);
   // 1. Токен-стоп: словарный EOG или спец-токен из стоп-набора
   const bool eog = m_stopTokens.count(tok) || llama_vocab_is_eog(vocab, tok);
         auto tokenText = [&](llama_token id) -> QString {
@@ -1659,11 +1704,13 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
     }
     pending.clear();
     ++nGen;
-    if (!llama_vocab_is_eog(vocab, tok))
-      qDebug() << "[Generation] Stopped by stop-token:"
-               << llama_vocab_get_text(vocab, tok) << tok;
-    qDebug() << "[Generation] EOG: nGen =" << nGen << "think =" << think
-             << "full length =" << full.size();
+    if constexpr (kDebugTokens) {
+      if (!llama_vocab_is_eog(vocab, tok))
+        qDebug() << "[Generation] Stopped by stop-token:"
+                << llama_vocab_get_text(vocab, tok) << tok;
+      qDebug() << "[Generation] EOG: nGen =" << nGen << "think =" << think
+              << "full length =" << full.size();
+    }
     return true;
   }
 
@@ -1698,15 +1745,19 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
       stopPos = p;
   }
   if (stopPos >= 0) {
-    qDebug() << "[Generation] Stop marker found at" << stopPos
+    if constexpr (kDebugTokens) {
+      qDebug() << "[Generation] Stop marker found at" << stopPos
           << ", accumulated tail:"
           << m_rawAccum.left(qMin(stopPos + 20, m_rawAccum.size()));
+    }
     const QString before = m_rawAccum.left(stopPos);
     m_rawAccum.clear();
     pending.clear(); // иначе finalizeGeneration допишет хвост маркера в full
     if (!before.isEmpty())
       emitDecoded(before, full);
-    qDebug() << "[Generation] Stopped by string marker, nGen =" << nGen;
+    if constexpr (kDebugTokens) {
+      qDebug() << "[Generation] Stopped by string marker, nGen =" << nGen;
+    }
     ++nGen;
     return true;
   }
@@ -1727,7 +1778,7 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
 
 void LlamaWorker::emitGenerationStats(
     int nGen, const std::chrono::steady_clock::time_point &genStart) {
-  if ((nGen & 15) == 0) {
+  if ((nGen & 63) == 0) {
     const double sec = std::chrono::duration<double>(
                            std::chrono::steady_clock::now() - genStart)
                            .count();
@@ -1802,10 +1853,6 @@ void LlamaWorker::clearHistory() {
       common_sampler_reset(sampler);
   }
 
-  // if (spec) {
-  //    common_speculative_reset(spec);
-  // }
-
   if (spec_init && spec_init->context()) {
       llama_memory_clear(
           llama_get_memory(spec_init->context()), true);
@@ -1862,22 +1909,114 @@ bool LlamaWorker::decodeTokens(llama_context *ctx, const llama_token *tokens, in
   return r == 0;
 }
 
-bool LlamaWorker::checkForToolCall(const std::string &text, QString &name, QString &args) {
-    QString qText = QString::fromStdString(text);
-    int start = qText.indexOf("<tool_call>");
-    int end = qText.indexOf("</tool_call>");
+// bool LlamaWorker::checkForToolCall(const std::string &text, QString &name, QString &args) {
+//     QString qText = QString::fromStdString(text).trimmed();
     
-    if (start != -1 && end != -1 && end > start) {
-        QString jsonStr = qText.mid(start + 11, end - start - 11).trimmed();
-        QJsonDocument doc = QJsonDocument::fromJson(jsonStr.toUtf8());
-        if (doc.isObject()) {
-            QJsonObject obj = doc.object();
-            name = obj["name"].toString();
-            // Передаем весь JSON аргументов, чтобы LlamaEngine мог их распарсить
-            args = jsonStr; 
+//     // Стратегия 1: Ищем теги 
+//     int start = qText.indexOf("");
+    
+//     QString jsonStr;
+//     if (start != -1 && end != -1 && end > start) {
+//         jsonStr = qText.mid(start + 11, end - start - 11).trimmed();
+//     } else {
+//         // Стратегия 2: Пробуем распарсить весь ответ как JSON (если он начинается с '{')
+//         if (qText.startsWith("{") && qText.endsWith("}")) {
+//             jsonStr = qText;
+//         } else {
+//             // Стратегия 3: Ищем первый JSON-объект в тексте
+//             int braceStart = qText.indexOf("{");
+//             int braceEnd = qText.lastIndexOf("}");
+//             if (braceStart != -1 && braceEnd > braceStart) {
+//                 jsonStr = qText.mid(braceStart, braceEnd - braceStart + 1);
+//             }
+//         }
+//     }
+    
+//     if (!jsonStr.isEmpty()) {
+//         QJsonDocument doc = QJsonDocument::fromJson(jsonStr.toUtf8());
+//         if (doc.isObject()) {
+//             QJsonObject obj = doc.object();
+//             // Проверяем, что это действительно вызов инструмента
+//             if (obj.contains("name") && obj.contains("arguments")) {
+//                 name = obj["name"].toString();
+//                 args = jsonStr;
+//                 qDebug() << "[SilverBrain] Tool call parsed successfully:" << name;
+//                 return true;
+//             }
+//         }
+//     }
+    
+//     return false;
+// }
+
+bool LlamaWorker::checkForToolCall(const std::string &text, QString &name, QString &args) {
+    QString qText = QString::fromStdString(text).trimmed();
+    if constexpr (kDebugTokens) {
+      // Отладочный вывод: показываем последние 200 символов текста
+      qDebug() << "[SilverBrain] checkForToolCall: text length =" << qText.length()
+             << "tail:" << qText.right(200);
+    }
+    
+    // === Вариант 1: Явные теги <tool_call>...</tool_call> ===
+    int tagStart = qText.indexOf("<tool_call>");
+    int tagEnd = qText.indexOf("</tool_call>");
+    
+    if (tagStart != -1 && tagEnd != -1 && tagEnd > tagStart) {
+        QString jsonStr = qText.mid(tagStart + 11, tagEnd - tagStart - 11).trimmed();
+        if (tryParseToolCall(jsonStr, name, args)) {
+            qDebug() << "[SilverBrain] Tool call detected via <tool_call> tags:" << name;
             return true;
         }
     }
+    
+    // === Вариант 2: "Сырой" JSON в ответе (fallback) ===
+    // Ищем первый '{' и последний '}' в тексте
+    int jsonStart = qText.indexOf('{');
+    int jsonEnd = qText.lastIndexOf('}');
+    
+    if (jsonStart != -1 && jsonEnd > jsonStart) {
+        QString jsonStr = qText.mid(jsonStart, jsonEnd - jsonStart + 1);
+        qDebug() << "[SilverBrain] Trying to parse JSON:" << jsonStr;
+        if (tryParseToolCall(jsonStr, name, args)) {
+            qDebug() << "[SilverBrain] Tool call detected via raw JSON:" << name;
+            return true;
+        }
+    }
+    if constexpr (kDebugTokens) {
+      qDebug() << "[SilverBrain] No tool call detected";
+    }
+    return false;
+}
+
+// Вспомогательный метод для парсинга JSON с разными вариантами ключей
+bool LlamaWorker::tryParseToolCall(const QString &jsonStr, QString &name, QString &args) {
+    QJsonParseError parseError;
+    QJsonDocument doc = QJsonDocument::fromJson(jsonStr.toUtf8(), &parseError);
+    
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        return false;
+    }
+    
+    QJsonObject obj = doc.object();
+    
+    // Поддерживаем разные варианты ключей для имени инструмента
+    name = obj["name"].toString();
+    if (name.isEmpty()) name = obj["tool_name"].toString();
+    if (name.isEmpty()) name = obj["function"].toString();
+    if (name.isEmpty()) name = obj["tool"].toString();
+    
+    // Проверяем наличие аргументов
+    QJsonValue argsValue = obj["arguments"];
+    if (argsValue.isNull()) argsValue = obj["args"];
+    if (argsValue.isNull()) argsValue = obj["parameters"];
+    
+    // Если нашли имя и аргументы - это tool call
+    if (!name.isEmpty() && !argsValue.isNull()) {
+        // Сохраняем оригинальный JSON для передачи в LlamaEngine
+        args = jsonStr;
+        return true;
+    }
+    
     return false;
 }
 
@@ -1908,11 +2047,31 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
           &LlamaWorker::loadHistory);
   connect(m_worker, &LlamaWorker::loadProgress, this,
           &LlamaEngine::setLoadProgress);
-  connect(m_worker, &LlamaWorker::modelLoaded, this, &LlamaEngine::modelLoaded);
+  connect(m_worker, &LlamaWorker::modelLoaded, this, [this](bool ok, const QString &error) {
+        qDebug() << "[SilverBrain] LlamaEngine RECEIVED modelLoaded, ok =" << ok; // <-- ДОБАВИТЬ
+        
+        // 1. Снимаем флаги загрузки и занятости
+        if (m_loading) {
+            m_loading = false;
+            emit loadingChanged();
+        }
+        if (m_busy) {
+            m_busy = false;
+            emit busyChanged();
+        }
+        // 2. проброс сигнала в SilverBrainEngine/QML
+        emit modelLoaded(ok, error);
+        
+        // 3. Если это был перезапуск (Reload), запускаем загрузку заново
+        if (m_pendingReload) {
+            m_pendingReload = false;
+            QTimer::singleShot(0, this, [this]() {
+                loadModel(m_modelPath, m_mmprojPath);
+            });
+        }
+    });
   connect(m_worker, &LlamaWorker::modelUnloaded, this,
           &LlamaEngine::modelUnloaded, Qt::BlockingQueuedConnection);
-  connect(m_worker, &LlamaWorker::modelLoaded, this,
-          &LlamaEngine::onWorkFinished);
   connect(m_worker, &LlamaWorker::tokenReceived, this,
           &LlamaEngine::tokenReceived);
   connect(m_worker, &LlamaWorker::reasoningReceived, this,
@@ -1938,13 +2097,6 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
   connect(m_worker, &LlamaWorker::tokensGenerated, this,
           &LlamaEngine::tokensGenerated);
 
-  connect(m_worker, &LlamaWorker::modelLoaded, this,
-          [this](bool, const QString &) {
-            if (m_loading) {
-              m_loading = false;
-              emit loadingChanged();
-            }
-          });
   connect(m_worker, &LlamaWorker::mtpAvailableChanged, this,
           [this](bool available) {
             if (m_mtpAvailable != available) {
@@ -1969,14 +2121,26 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
               emit speculationModeChanged();
             }
           });
-  connect(m_worker, &LlamaWorker::toolCallRequested, this, &LlamaEngine::onToolCallRequested);      
+  connect(m_worker, &LlamaWorker::toolCallRequested, this, &LlamaEngine::onToolCallRequested);   
+  
+  connect(m_worker, &LlamaWorker::modelUnloaded, this, [this]() {
+    if (!m_pendingReload)
+        return;
+    m_pendingReload = false;
+
+    // Откладываем на следующий тик event loop, чтобы воркер гарантированно
+    // вышел из unload() (сигнал-то BlockingQueuedConnection).
+    QTimer::singleShot(0, this, [this]() {
+        if (m_busy)    { m_busy = false;    emit busyChanged(); }
+        if (m_loading) { m_loading = false; emit loadingChanged(); }
+        loadModel(m_modelPath, m_mmprojPath);   // возьмёт актуальный m_contextSize
+    });
+  });
+
+  connect(m_worker, &LlamaWorker::historyLoaded, this, &LlamaEngine::historyLoaded);
       
   m_thread.start();
 }
-
-// void LlamaEngine::setMtpEnabled(bool on) {
-//   emit mtpEnabledRequested(on);
-// }
 
 LlamaEngine::~LlamaEngine() {
   m_thread.quit();
@@ -2019,20 +2183,6 @@ void LlamaEngine::setLoadProgress(float p) {
     return; // игнорируем хвостовые сигналы после завершения
   m_loadProgress = p;
   emit loadProgressChanged();
-}
-
-void LlamaEngine::loadModel(const QString &modelPath,
-                            const QString &mmprojPath) {
-  if (m_busy || modelPath.isEmpty())
-    return;
-  m_busy = true;
-  m_loading = true; // начинаем отслеживать именно загрузку
-  m_loadProgress = 0.0;
-  m_mmprojPath = mmprojPath;
-  emit busyChanged();
-  emit loadingChanged();
-  emit loadProgressChanged();
-  emit loadRequested(modelPath, m_mmprojPath, m_contextSize);
 }
 
 void LlamaEngine::stopGeneration() { m_worker->stopRequested.store(true); }
@@ -2086,23 +2236,26 @@ void LlamaEngine::setSpeculationMode(int mode) {
 void LlamaEngine::onToolCallRequested(const QString &name, const QString &argumentsJson) {
     if (name == "read_file") {
         QJsonDocument doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
-        QJsonObject args = doc.object();
+        QJsonObject obj = doc.object();
+        
+        // Поддерживаем разные варианты ключей для аргументов
+        QJsonValue argsValue = obj["arguments"];
+        if (argsValue.isNull()) argsValue = obj["args"];
+        if (argsValue.isNull()) argsValue = obj["parameters"];
+        
+        QJsonObject args = argsValue.toObject();
         
         QString path = args["path"].toString();
         int offset = args["offset"].toInt(0);
         int limit = args["limit"].toInt(512 * 1024);
 
-        // Выполняем чтение (можно адаптировать ваш текущий readFile для поддержки offset/limit)
-        QString result = readFileChunked(path, offset, limit); 
+        QString result = readFileChunked(path, offset, limit);
         
-        // Добавляем результат в историю
         m_worker->appendToolResult(name, result);
-        
-        // Возобновляем генерацию
-        resumeGenerationAfterTool();
+        resumeGeneration();
     } else {
         m_worker->appendToolResult(name, "Ошибка: неизвестный инструмент '" + name + "'");
-        resumeGenerationAfterTool();
+        resumeGeneration();
     }
 }
 
@@ -2111,27 +2264,66 @@ void LlamaEngine::resumeGenerationAfterTool() {
     m_busy = true;
     emit busyChanged();
     // Вызываем метод воркера, который генерирует ответ на основе обновленной истории
-    m_worker->generateFromHistory(); 
+    // Передаем пустую строку. В LlamaWorker::generateAsync мы специально 
+    // добавили проверку: если prompt.isEmpty(), новое сообщение "user" не добавляется,
+    // и генерация идет строго на основе обновленной истории (где уже есть ответ "tool").
+    generateAsync("");
 }
 
 QString LlamaEngine::readFileChunked(const QString &path, int offset, int limit) {
+    const int maxToolResult = m_contextSize * 0.3;
+    limit = qMin(limit, maxToolResult);
+  qDebug() << "[SilverBrain] Attempting to read file:" << path << " offset:" << " limit:" << limit;
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
-        return QStringLiteral("Ошибка: не удалось открыть файл %1").arg(path);
+        return QStringLiteral("Error: can't open file%1").arg(path);
     }
     
     qint64 fileSize = f.size();
     if (offset >= fileSize) {
-        return QStringLiteral("Информация: достигнут конец файла.");
+        return QStringLiteral("Info: end of file.");
     }
     
     f.seek(offset);
     QByteArray data = f.read(limit);
     
     QString name = QFileInfo(path).fileName();
-    return QStringLiteral("📎 **Файл: %1** (смещение: %2, прочитано: %3 байт)\n```\n%4\n```")
+    return QStringLiteral("📎 **File: %1** (offset: %2, read: %3 bytes)\n```\n%4\n```")
         .arg(name)
         .arg(offset)
         .arg(data.size())
         .arg(QString::fromUtf8(data));
+}
+
+void LlamaEngine::loadModel(const QString &modelPath, const QString &mmprojPath) {
+    if (m_busy || modelPath.isEmpty())
+        return;
+
+    m_modelPath  = modelPath;      // <-- ДОБАВИТЬ
+    m_mmprojPath = mmprojPath;
+
+    m_busy = true;
+    m_loading = true;
+    m_loadProgress = 0.0;
+    emit busyChanged();
+    emit loadingChanged();
+    emit loadProgressChanged();
+    emit loadRequested(modelPath, m_mmprojPath, m_contextSize);
+}
+
+void LlamaEngine::reloadModel() {
+    if (m_busy || m_loading)
+        return;
+    if (m_modelPath.isEmpty())
+        return;
+
+    qDebug() << "[SilverBrain] Reload model with ctx =" << m_contextSize
+             << "path =" << m_modelPath;
+
+    m_pendingReload = true;
+    m_busy = true;                 // блокируем UI на всю операцию
+    emit busyChanged();
+
+    // unload() эмитит modelUnloaded (BlockingQueuedConnection) — там и продолжим
+    QMetaObject::invokeMethod(m_worker, "unload", Qt::QueuedConnection);
 }

@@ -1,6 +1,22 @@
 cmake_minimum_required(VERSION 3.16)
 project(SilverBrain VERSION 1.0)
+
+# ТИП СБОРКИ — КРИТИЧНО ДЛЯ ПРОИЗВОДИТЕЛЬНОСТИ!
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 option(DEPLOY "Copy Qt frameworks/libs into the bundle after build" ON)
+
+# Отключаем debug-логи GGML
+add_compile_definitions(NDEBUG)
+add_compile_definitions(GGML_LOG_LEVEL=0)
+
+# Принудительные флаги оптимизации для всех целей
+set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "" FORCE)
+set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "" FORCE)
+
+# Отключаем Metal shader debug
+set(GGML_METAL_SHADER_DEBUG OFF CACHE BOOL "" FORCE)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
@@ -29,9 +45,12 @@ set(LLAMA_BUILD_UI       OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_MTMD     ON  CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_IS_DEV   OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE          ON  CACHE BOOL "" FORCE) 
+
+set(BUILD_PRECOMPILE_LIB OFF CACHE BOOL "" FORCE)
 if(APPLE)
    # Метал-шейдер вкомпилирован в бинарник — .app самодостаточен
     set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)
+    
 
     set(MACOS_RES_DIR ${CMAKE_SOURCE_DIR}/platforms/macos)
 
@@ -104,7 +123,8 @@ add_executable(SilverBrain
 
 
 # Precompile individual Metal kernels for ggml-metal.
-if(APPLE AND GGML_METAL_EMBED_LIBRARY AND TARGET ggml-metal)
+
+if(BUILD_PRECOMPILE_LIB AND APPLE AND GGML_METAL_EMBED_LIBRARY AND TARGET ggml-metal)
 
     # The generated .metal files are created by ggml-metal's ASM commands.
     get_target_property(GGML_METAL_BINARY_DIR ggml-metal BINARY_DIR)
@@ -133,6 +153,7 @@ if(APPLE AND GGML_METAL_EMBED_LIBRARY AND TARGET ggml-metal)
         mul_mv
         mul_mv_mma
         mul_mm
+        mul_mm_tensor
         quantize
         softmax
         norm
@@ -322,12 +343,11 @@ endif()
 
 # ------------------------------------------------------------------ Linux ---
 # Специальных условий не нужно
-
+#     llama - временно вынесем из списка
 target_link_libraries(SilverBrain
     Qt${QT_VERSION_MAJOR}::Quick
     Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::QuickControls2 
-    llama
     llama-common
     mtmd 
     tree-sitter 
@@ -357,7 +377,7 @@ if(APPLE AND DEPLOY AND MACDEPLOYQT_EXE)
 endif()
 
 
-if(APPLE AND TARGET silverbrain-metal-kernels)
+if(0 AND APPLE AND TARGET silverbrain-metal-kernels)
     add_custom_command(TARGET SilverBrain POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E rm -rf
                 "$<TARGET_FILE_DIR:SilverBrain>/kernels"

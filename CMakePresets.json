@@ -4,7 +4,11 @@
     {
       "name": "macos",
       "binaryDir": "build",
-      "cacheVariables": { "CMAKE_PREFIX_PATH": "/opt/local/libexec/qt6" }
+      "cacheVariables": { 
+        "GGML_METAL_SHADER_DEBUG": "OFF",
+        "CMAKE_PREFIX_PATH": "/opt/local/libexec/qt6",
+        "GGML_LOG_LEVEL": "0"
+       }
     },
     {
       "name": "windows",

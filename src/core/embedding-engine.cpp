@@ -61,7 +61,7 @@ void EmbeddingWorker::load(const QString &modelPath) {
 
   llama_context_params cparams = llama_context_default_params();
   cparams.n_ctx = 2048; // embedding-модели обычно имеют фиксированный max_ctx
-  cparams.n_batch = 512;
+  cparams.n_batch = 1024;
   cparams.n_ubatch = 512;
   cparams.embeddings = true;
 
@@ -157,7 +157,7 @@ EmbeddingEngine::EmbeddingEngine(QObject *parent) : QObject(parent) {
   connect(this, &EmbeddingEngine::loadModelRequested, m_worker,
           &EmbeddingWorker::load, Qt::QueuedConnection);
   connect(m_worker, &EmbeddingWorker::modelLoaded, this,
-          &EmbeddingEngine::onModelLoaded);
+          &EmbeddingEngine::modelLoaded);
   connect(m_worker, &EmbeddingWorker::modelUnloaded, this,
           &EmbeddingEngine::onModelUnloaded);
 
@@ -221,14 +221,6 @@ int EmbeddingEngine::dimensions() const {
     throw std::runtime_error("Failed to read embedding dimensions");
   }
   return dims;
-}
-
-void EmbeddingEngine::onModelLoaded(bool ok, const QString &error) {
-  if (m_loaded != ok) {
-    m_loaded = ok;
-    emit loadedChanged();
-  }
-  emit modelLoaded(ok, error);
 }
 
 void EmbeddingEngine::onModelUnloaded() {

@@ -53,7 +53,6 @@ signals:
   void loadModelRequested(const QString &modelPath);
 
 private slots:
-  void onModelLoaded(bool ok, const QString &error);
   void onModelUnloaded();
 
 private:

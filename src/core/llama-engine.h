@@ -15,6 +15,7 @@
 #include <QVariantList>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTimer>
 
 #include <atomic>
 #include <chrono>
@@ -45,19 +46,21 @@ public:
 
 public slots:
   Q_INVOKABLE void clearHistory();
+  Q_INVOKABLE void unload(); 
 
   bool saveHistory(const QString &path);
   bool loadHistory(const QString &path);
 
-  void load(const QString &modelPath, QString mmprojPath, int nCtx);
+  bool load(const QString &modelPath, QString mmprojPath, int nCtx);
   void generateAsync(const QString &prompt, const QString &imagePath,
                      float temperature, float repeatPenalty,
                      float presencePenalty, float frequencyPenalty);
   
   void setSpeculationMode(int mode);   // 0 = off, 1 = MTP, 2 = ngram-simple     
   void appendToolResult(const QString &toolName, const QString &result);
-  void generateFromHistory(); // Для возобновления без нового пользовательского промпта     
-  bool checkForToolCall(const std::string &text, QString &name, QString &args);     
+ // void generateFromHistory(); // Для возобновления без нового пользовательского промпта     
+  bool checkForToolCall(const std::string &text, QString &name, QString &args);    
+  bool tryParseToolCall(const QString &jsonStr, QString &name, QString &args);
 
 signals:
   void modelLoaded(bool ok, const QString &error);
@@ -83,12 +86,10 @@ signals:
 
 private:
   bool ensureLoaded();
-  bool checkForToolCall(const std::string &text, QString &name,
-                        QString &args);
-  void unload();
+  static constexpr bool kDebugTokens = false;
+
   std::string buildPrompt() const;
-  //   QString takeDecodableUtf8();   // отдаёт из буфера только целые UTF-8
-  //   символы
+
   QVariantList historyToVariant() const;
 
   // --- Новые вспомогательные методы для рефакторинга generateAsync ---
@@ -220,6 +221,7 @@ public:
   Q_INVOKABLE void loadHistoryFrom(const QUrl &url);
   //Q_INVOKABLE void setMtpEnabled(bool on);
   Q_INVOKABLE void setSpeculationMode(int mode);
+  Q_INVOKABLE void reloadModel();
 
 
   bool busy() const { return m_busy; }
@@ -241,10 +243,14 @@ public:
   int specActive() const { return m_specActive; }
 
   void setContextSize(int v) {
-    if (v != m_contextSize) {
-      m_contextSize = v;
-      emit contextSizeChanged();
-    }
+    if (v == m_contextSize)
+        return;
+    if (m_busy || m_loading)     // нельзя во время генерации/загрузки
+        return;
+
+    m_contextSize = v;
+    emit contextSizeChanged();
+    // Применится при следующей загрузке — т.е. по кнопке Reload model
   }
   void setTemperature(qreal v) {
     if (v != m_temperature) {
@@ -308,7 +314,7 @@ signals:
   void loadHistoryRequested(const QString &path);
   void historySaved(bool ok); // re-emit подтверждения от worker'а
   void tokensGenerated(int count);
-
+  void historyLoaded(bool ok); 
   // Внутренние: уводят работу в поток
   void clearHistoryRequested();
   void loadRequested(const QString &modelPath, const QString &mmprojPath,
@@ -332,6 +338,11 @@ private slots:
   void setLoadProgress(float progress);
   void onToolCallRequested(const QString &name,
                            const QString &argumentsJson);
+  // Внутренний метод для возобновления генерации после выполнения инструмента.
+  // Вызывается только из onToolCallRequested, UI о нем не знает.
+  void resumeGeneration();
+
+  //void onModelLoaded(bool ok, const QString &error);
 
 private:
   void resumeGenerationAfterTool();
@@ -349,6 +360,8 @@ private:
   qreal m_frequencyPenalty = 0.0;
   QString m_mmprojPath;
   QString m_imagePath;
+  QString m_modelPath;        // путь последней модели (свой, а не из воркера!)
+  bool    m_pendingReload = false;
 
   void detectMtp();          // вызывать после загрузки модели
   void applyMtpState();      // создаёт/убивает спекулятор по флагу

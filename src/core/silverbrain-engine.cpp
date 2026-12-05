@@ -10,7 +10,7 @@ SilverBrainEngine::SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
     : QObject(parent), m_llm(llm), m_emb(emb) {
   // Проксирование сигналов LlamaEngine
   connect(m_llm, &LlamaEngine::modelLoaded, this,
-          &SilverBrainEngine::onLlmModelLoaded);
+          &SilverBrainEngine::modelLoaded);
   connect(m_llm, &LlamaEngine::tokenReceived, this,
           &SilverBrainEngine::tokenReceived);
   connect(m_llm, &LlamaEngine::reasoningReceived, this,
@@ -81,6 +81,7 @@ SilverBrainEngine::SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
           &SilverBrainEngine::onRetrievalError);
   connect(m_emb, &EmbeddingEngine::modelLoaded, this,
           &SilverBrainEngine::onEmbeddingModelLoaded);
+  connect(m_llm, &LlamaEngine::historyLoaded, this, &SilverBrainEngine::historyLoaded);        
 
     // Восстанавливаем проект и индекс прошлой сессии
   QSettings settings;
@@ -114,9 +115,9 @@ QString SilverBrainEngine::indexPath() const {
 }
 
 
-void SilverBrainEngine::onLlmModelLoaded(bool ok, const QString &error) {
-  emit modelLoaded(ok, error);
-}
+// void SilverBrainEngine::onLlmModelLoaded(bool ok, const QString &error) {
+//   emit modelLoaded(ok, error);
+// }
 
 void SilverBrainEngine::onEmbeddingModelLoaded(bool, const QString &) {
   m_embeddingLoading = false;
