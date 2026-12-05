@@ -30,7 +30,18 @@ Item {
 
         implicitHeight: content.implicitHeight + 20
 
-        color: root.isUser ? "#e8efff" : "#f3f3f0"
+     //   color: root.isUser ? "#e8efff" : "#f3f3f0"
+         // Различаем reasoning и answer визуально
+        color: {
+            if (model.role === "assistant") {
+                // Если есть reasoning и нет text — это пузырь размышлений
+                if (reasoningText && !messageText) 
+                    return "#f0f4ff"  // Голубоватый фон для reasoning
+                else
+                    return "#ffffff"  // Белый фон для финального ответа
+            }
+            return "#e3f2fd"  // Фон для user
+        }
         radius: 10
 
         Column {

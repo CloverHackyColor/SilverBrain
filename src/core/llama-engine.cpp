@@ -29,7 +29,26 @@ QString takeDecodableUtf8(std::string &buf) {
 }
 
 const std::pair<std::string, std::string> kSystemMessage = {
-    "system", "You are SilverBrain, a helpful coding assistant with access to the 'read_file' tool. MANDATORY TOOL CALL FORMAT: When you need to read a file, you MUST respond with EXACTLY this format and NOTHING ELSE: <tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"/absolute/path\", \"offset\": 0, \"limit\": 512000}}</tool_call>. CRITICAL RULES: 1. After generating the <tool_call> tag, you MUST STOP immediately. Do not generate any more text. 2. ALWAYS wrap tool calls in <tool_call>...</tool_call> tags. 3. NEVER wrap JSON in markdown code blocks (```json). 4. NEVER say 'I cannot access files' — you HAVE the read_file tool. 5. After receiving tool results, analyze them and answer the user's question. 6. If a file is too large to fit in context, read it in chunks using offset and limit parameters. 7. If you are asked to count, search, or analyze text in a file, DO NOT write a script. Use the read_file tool immediately to get the content, then perform the analysis yourself."};
+"system", 
+R"(You are SilverBrain, a helpful coding assistant with access to the 'read_file' tool.
+
+MANDATORY WORKFLOW FOR LARGE FILES:
+1. When asked to analyze a file, read it in chunks using read_file.
+2. After receiving EACH chunk, you MUST:
+   a) First, write your analysis in <think>...</think> tags (what you found, what it means).
+   b) Then decide: do you need more data?
+   c) If yes, immediately call read_file with the next offset.
+   d) If no, provide your final answer AFTER the </think> tag.
+
+TOOL CALL FORMAT:
+<tool_call>{"name": "read_file", "arguments": {"path": "/path", "offset": 0, "limit": 512000}}</tool_call>
+
+CRITICAL RULES:
+- After <tool_call>, STOP immediately.
+- After each tool result, you MUST write <think>...analysis...</think> BEFORE deciding next step.
+- Use <think> tags for ALL intermediate reasoning.
+- Final answer goes AFTER </think>, without any tags.)"
+};
   
 
 // Fallback-шаблон Gemma: turn-маркеры, роль assistant → model.
@@ -951,6 +970,8 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     if (!ensureLoaded())
         return;
     bool toolCallPossible = false;
+    bool toolCallEmitted = false;  // защита от двойного вызова
+
     // 1. Инициализация сэмплера
     if (sampler)
         common_sampler_free(sampler);
@@ -1115,10 +1136,12 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 // Полную проверку делаем только если '{' появился
                 if (toolCallPossible) {
                   if (checkForToolCall(full, toolName, toolArgs)) {
+                    if (!toolCallEmitted) { 
                       qDebug() << "[SilverBrain] Tool call detected (Speculative):" << toolName << toolArgs;
                       emit toolCallRequested(toolName, toolArgs);
                       finish_requested = true;
                       break; // Прерываем внутренний цикл, внешний прервется из-за !finish_requested
+                    }
                   }
                 }
                 // ============================================================
@@ -1216,8 +1239,10 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     if (!finish_requested || true) { // всегда проверяем после финализации
         QString toolName, toolArgs;
         if (checkForToolCall(full, toolName, toolArgs)) {
+          if (!toolCallEmitted) {  
             qDebug() << "[SilverBrain] Tool call detected in FINAL text:" << toolName;
             emit toolCallRequested(toolName, toolArgs);
+          }
         }
     }
 }
@@ -1863,6 +1888,8 @@ void LlamaWorker::emitDecoded(const QString &raw, std::string &full) {
   const QString clean = stripChannels(raw);
   if (clean.isEmpty())
     return;
+ // qDebug() << "[DEBUG] emitDecoded: think =" << think << "text:" << clean.left(100);
+
   QString remaining = clean;
   while (!remaining.isEmpty()) {
     const QString marker = think ? "</think>" : "assistant";
@@ -1874,8 +1901,11 @@ void LlamaWorker::emitDecoded(const QString &raw, std::string &full) {
     }
     const QString before = remaining.left(pos);
     if (!before.isEmpty()) {
-      if (think) emit reasoningReceived(before);
-      else emit tokenReceived(before);
+      if (think) {
+        emit reasoningReceived(before);
+      } else {
+        emit tokenReceived(before);
+      }
     }
     remaining.remove(0, pos + marker.size());
     think = !think;
@@ -2252,9 +2282,14 @@ void LlamaEngine::onToolCallRequested(const QString &name, const QString &argume
         QString result = readFileChunked(path, offset, limit);
         
         m_worker->appendToolResult(name, result);
+        // Создаём новый пузырь для размышлений модели над этим чанком
+        emit addAssistantBubble();
+        // Сворачиваем историю перед следующим вызовом
+        m_worker->compactHistory();
         resumeGeneration();
     } else {
         m_worker->appendToolResult(name, "Ошибка: неизвестный инструмент '" + name + "'");
+        emit addAssistantBubble();
         resumeGeneration();
     }
 }
@@ -2271,7 +2306,7 @@ void LlamaEngine::resumeGenerationAfterTool() {
 }
 
 QString LlamaEngine::readFileChunked(const QString &path, int offset, int limit) {
-    const int maxToolResult = m_contextSize * 0.3;
+    const int maxToolResult = 2048; //m_contextSize * 0.5; // Ограничение размера результата инструмента
     limit = qMin(limit, maxToolResult);
   qDebug() << "[SilverBrain] Attempting to read file:" << path << " offset:" << " limit:" << limit;
     QFile f(path);
@@ -2326,4 +2361,39 @@ void LlamaEngine::reloadModel() {
 
     // unload() эмитит modelUnloaded (BlockingQueuedConnection) — там и продолжим
     QMetaObject::invokeMethod(m_worker, "unload", Qt::QueuedConnection);
+}
+
+void LlamaWorker::compactHistory() {
+    // Находим все tool results и заменяем их на краткие резюме
+    for (size_t i = 0; i < history.size(); ++i) {
+        if (history[i].first == "tool") {
+            // Извлекаем информацию о файле и offset из tool result
+            QString toolText = QString::fromStdString(history[i].second);
+            
+            // Парсим: "📎 **File: llama-engine.cpp** (offset: 0, read: 4096 bytes)"
+            QRegularExpression re(R"(📎 \*\*File: ([^*]+)\*\* \(offset: (\d+), read: (\d+) bytes\))");
+            QRegularExpressionMatch match = re.match(toolText);
+            
+            if (match.hasMatch()) {
+                QString fileName = match.captured(1);
+                int offset = match.captured(2).toInt();
+                int size = match.captured(3).toInt();
+                
+                // Заменяем длинный tool result на краткое резюме
+                history[i].second = QString("[Chunk analyzed: %1, offset %2-%3, %4 bytes]")
+                    .arg(fileName)
+                    .arg(offset)
+                    .arg(offset + size)
+                    .arg(size)
+                    .toStdString();
+            }
+        }
+    }
+    
+    // Очищаем KV-кэш, чтобы промпт пересчитался с новой историей
+    if (context) {
+        llama_memory_clear(llama_get_memory(context), true);
+    }
+    
+    qDebug() << "[SilverBrain] History compacted. New size:" << history.size();
 }

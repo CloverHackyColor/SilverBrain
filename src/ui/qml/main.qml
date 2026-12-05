@@ -394,6 +394,7 @@ ApplicationWindow {
                     property int currentTokens: 0
                     property int currentFree: 0
                     property string currentSpeed: "0.0"
+                    property string currentStatus: "Thinking..."
                     
                     // Формируем живую строку
                     text: "💭 Thinking... Generated: " + currentTokens + 
@@ -582,10 +583,12 @@ ApplicationWindow {
         function onTokenReceived(piece) {
             // Дописываем в последнее сообщение (пустое, созданное в sendMessage)
             chatModel.appendToLast(piece)
+            generationStats.currentStatus = "Generating answer..."
         }
         function onReasoningReceived(piece) {
             // Дописываем в последнее сообщение (пустое, созданное в sendMessage)
             chatModel.appendReasoningToLast(piece)
+            generationStats.currentStatus = "Analyzing chunk..."
         }
         function onTokensGenerated(count) {
             generationStats.currentTokens = count
@@ -633,6 +636,13 @@ ApplicationWindow {
         function onHistoryLoaded(ok) {
             statusLabel.text = ok ? qsTr("History is loaded")
                                   : qsTr("Loading error")
+        }
+        function onAddAssistantBubble() {
+            // Закрываем предыдущий пузырь (если он ещё стримится)
+            chatModel.finishStreaming()
+            // Создаём новый пустой пузырь assistant
+            chatModel.addMessage("assistant", "")
+            chatModel.markStreaming()
         }
 
     }

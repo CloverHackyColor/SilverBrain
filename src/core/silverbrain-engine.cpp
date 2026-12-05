@@ -81,7 +81,8 @@ SilverBrainEngine::SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
           &SilverBrainEngine::onRetrievalError);
   connect(m_emb, &EmbeddingEngine::modelLoaded, this,
           &SilverBrainEngine::onEmbeddingModelLoaded);
-  connect(m_llm, &LlamaEngine::historyLoaded, this, &SilverBrainEngine::historyLoaded);        
+  connect(m_llm, &LlamaEngine::historyLoaded, this, &SilverBrainEngine::historyLoaded);  
+  connect(m_llm, &LlamaEngine::addAssistantBubble, this, &SilverBrainEngine::addAssistantBubble);      
 
     // Восстанавливаем проект и индекс прошлой сессии
   QSettings settings;

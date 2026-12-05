@@ -241,6 +241,7 @@ public:
   //bool mtpEnabled()  const { return m_mtpEnabled; }
   int speculationMode() const { return m_speculationMode; }
   int specActive() const { return m_specActive; }
+  void compactHistory(); 
 
   void setContextSize(int v) {
     if (v == m_contextSize)
@@ -295,6 +296,7 @@ signals:
   void modelUnloaded();
   void tokenReceived(const QString &piece);
   void reasoningReceived(const QString &piece);
+  void addAssistantBubble();
   void generationFinished(const QString &fullText);
   void generationError(const QString &message);
   void busyChanged();
