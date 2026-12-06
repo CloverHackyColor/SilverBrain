@@ -702,7 +702,8 @@ bool LlamaWorker::ensureLoaded() {
   return false;
 }
 
-bool LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
+bool LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx, int nGpuLayers)
+{
 
   if (model && currentModelPath == modelPath) { // защита от повторной загрузки
     emit modelLoaded(true, {});
@@ -719,10 +720,14 @@ bool LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
   llama_backend_init(); // один раз на процесс — вызов тут, где он единственный
 
   llama_model_params modelParams = llama_model_default_params();
-  modelParams.n_gpu_layers = 99; // задействовать GPU, если он есть =99
+  modelParams.n_gpu_layers = nGpuLayers; // задействовать GPU, если он есть =99
   modelParams.split_mode = LLAMA_SPLIT_MODE_LAYER; 
-  qDebug() << "[SilverBrain] Requesting n_gpu_layers =" << modelParams.n_gpu_layers 
-         << "split_mode =" << modelParams.split_mode;
+  // Сохраняем, какой бэкенд используется
+  m_gpuEnabled = (modelParams.n_gpu_layers > 0);
+  qDebug() << "[SilverBrain] Requesting n_gpu_layers =" << modelParams.n_gpu_layers
+         << "split_mode =" << modelParams.split_mode
+         << "gpu_enabled =" << m_gpuEnabled;
+
   modelParams.progress_callback = [](float progress, void *user) -> bool {
     auto *w = static_cast<LlamaWorker *>(user);
     emit w->loadProgress(progress);
@@ -812,9 +817,9 @@ qDebug() << "[SilverBrain] Context flash_attn explicitly set to false, threads =
       //          << "):" << cand.path;
 
       mtmd_context_params mparams = mtmd_context_params_default();
-      mparams.use_gpu = true;
+      mparams.use_gpu = m_gpuEnabled;
       mparams.media_marker = mtmd_default_marker();
-
+      qDebug() << "[SilverBrain] mmproj use_gpu =" << m_gpuEnabled;
       mtmd_context *trial =
           mtmd_init_from_file(cand.path.toStdString().c_str(), model, mparams);
       if (trial) {
@@ -863,9 +868,9 @@ qDebug() << "[SilverBrain] Context flash_attn explicitly set to false, threads =
   currentMmprojPath = mmprojPath;
   //currentMtpPath = mtpPath;
 
-  qDebug() << "[SilverBrain] ABOUT TO EMIT modelLoaded(true)"; // <-- ДОБАВИТЬ
+ // qDebug() << "[SilverBrain] ABOUT TO EMIT modelLoaded(true)"; // <-- ДОБАВИТЬ
   emit modelLoaded(true, QString()); // <-- ИСПРАВИТЬ {} на QString()
-  qDebug() << "[SilverBrain] EMITTED modelLoaded(true)"; // <-- ДОБАВИТЬ
+ // qDebug() << "[SilverBrain] EMITTED modelLoaded(true)"; // <-- ДОБАВИТЬ
   
   return true;
 }
@@ -1418,6 +1423,12 @@ bool LlamaWorker::processImagePrompt(
     return false;
   }
 
+    // ОТКЛЮЧАЕМ GPU для vision encoder, если основная модель на GPU
+    // Это предотвращает конфликт бэкендов на Polaris
+    mtmd_context_params mparams = mtmd_context_params_default();
+    mparams.use_gpu = m_gpuEnabled;  
+    mparams.media_marker = mtmd_default_marker();
+
   history.back().second += " " + std::string(mtmd_get_marker(mctx));
   const std::string formatted = buildPrompt();
   history.back().second = userText; // маркер из истории убрали
@@ -1930,54 +1941,14 @@ bool LlamaWorker::decodeTokens(llama_context *ctx, const llama_token *tokens, in
     if (i == n - 1)
       llama_batch_ext_set_output_logits(b, idx, true);
   }
-  fprintf(stderr,
-    "\n[DECODE-BATCH] mode=%d n=%d\n",
-    m_activeMode,
-    n);
+  // fprintf(stderr,
+  //   "\n[DECODE-BATCH] mode=%d n=%d\n",
+  //   m_activeMode,
+  //   n);
   const int32_t r = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, b);
   llama_batch_ext_free(b);
   return r == 0;
 }
-
-// bool LlamaWorker::checkForToolCall(const std::string &text, QString &name, QString &args) {
-//     QString qText = QString::fromStdString(text).trimmed();
-    
-//     // Стратегия 1: Ищем теги 
-//     int start = qText.indexOf("");
-    
-//     QString jsonStr;
-//     if (start != -1 && end != -1 && end > start) {
-//         jsonStr = qText.mid(start + 11, end - start - 11).trimmed();
-//     } else {
-//         // Стратегия 2: Пробуем распарсить весь ответ как JSON (если он начинается с '{')
-//         if (qText.startsWith("{") && qText.endsWith("}")) {
-//             jsonStr = qText;
-//         } else {
-//             // Стратегия 3: Ищем первый JSON-объект в тексте
-//             int braceStart = qText.indexOf("{");
-//             int braceEnd = qText.lastIndexOf("}");
-//             if (braceStart != -1 && braceEnd > braceStart) {
-//                 jsonStr = qText.mid(braceStart, braceEnd - braceStart + 1);
-//             }
-//         }
-//     }
-    
-//     if (!jsonStr.isEmpty()) {
-//         QJsonDocument doc = QJsonDocument::fromJson(jsonStr.toUtf8());
-//         if (doc.isObject()) {
-//             QJsonObject obj = doc.object();
-//             // Проверяем, что это действительно вызов инструмента
-//             if (obj.contains("name") && obj.contains("arguments")) {
-//                 name = obj["name"].toString();
-//                 args = jsonStr;
-//                 qDebug() << "[SilverBrain] Tool call parsed successfully:" << name;
-//                 return true;
-//             }
-//         }
-//     }
-    
-//     return false;
-// }
 
 bool LlamaWorker::checkForToolCall(const std::string &text, QString &name, QString &args) {
     QString qText = QString::fromStdString(text).trimmed();
@@ -2078,7 +2049,7 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
   connect(m_worker, &LlamaWorker::loadProgress, this,
           &LlamaEngine::setLoadProgress);
   connect(m_worker, &LlamaWorker::modelLoaded, this, [this](bool ok, const QString &error) {
-        qDebug() << "[SilverBrain] LlamaEngine RECEIVED modelLoaded, ok =" << ok; // <-- ДОБАВИТЬ
+//        qDebug() << "[SilverBrain] LlamaEngine RECEIVED modelLoaded, ok =" << ok; // <-- ДОБАВИТЬ
         
         // 1. Снимаем флаги загрузки и занятости
         if (m_loading) {
@@ -2345,7 +2316,7 @@ void LlamaEngine::loadModel(const QString &modelPath, const QString &mmprojPath)
     emit busyChanged();
     emit loadingChanged();
     emit loadProgressChanged();
-    emit loadRequested(modelPath, m_mmprojPath, m_contextSize);
+    emit loadRequested(modelPath, m_mmprojPath, m_contextSize, m_nGpuLayers);
 }
 
 void LlamaEngine::reloadModel() {
@@ -2398,4 +2369,15 @@ void LlamaWorker::compactHistory() {
     }
     
     qDebug() << "[SilverBrain] History compacted. New size:" << history.size();
+}
+
+void LlamaEngine::setNGpuLayers(int layers) {
+    if (layers == m_nGpuLayers)
+        return;
+    if (m_busy || m_loading)
+        return;  // Нельзя менять во время работы
+    
+    m_nGpuLayers = layers;
+    emit nGpuLayersChanged();
+    qDebug() << "[SilverBrain] n_gpu_layers changed to:" << layers;
 }

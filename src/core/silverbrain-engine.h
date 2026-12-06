@@ -41,6 +41,8 @@ class SilverBrainEngine : public QObject {
   Q_PROPERTY(int speculationMode READ speculationMode WRITE setSpeculationMode
                  NOTIFY speculationModeChanged)
   Q_PROPERTY(int specActive READ specActive NOTIFY specActiveChanged)
+  Q_PROPERTY(int nGpuLayers READ nGpuLayers WRITE setNGpuLayers NOTIFY nGpuLayersChanged)
+
 
 
 public:
@@ -60,6 +62,7 @@ public:
   }
   Q_INVOKABLE void ask(const QString &prompt);
   Q_INVOKABLE void reloadModel() { m_llm->reloadModel(); }
+  Q_INVOKABLE void setSpeculationMode(int mode) { m_llm->setSpeculationMode(mode); }
 
   // Управление индексом
   Q_INVOKABLE void buildIndex();
@@ -99,8 +102,9 @@ public:
   //bool mtpEnabled()   const { return m_llm->mtpEnabled(); }
   int speculationMode() const { return m_llm->speculationMode(); }
   int specActive() const { return m_llm->specActive(); }
-  Q_INVOKABLE void setSpeculationMode(int mode) { m_llm->setSpeculationMode(mode); }
 
+  int nGpuLayers() const { return m_llm->nGpuLayers(); }
+  void setNGpuLayers(int layers) { m_llm->setNGpuLayers(layers); }
 
 signals:
   // Проксирование сигналов LlamaEngine
@@ -129,9 +133,10 @@ signals:
   void historyLoaded(bool ok); 
 
   void mtpAvailableChanged();
-  // void mtpEnabledChanged();
   void speculationModeChanged();
   void specActiveChanged();
+  
+  void nGpuLayersChanged();
 
   // Свои сигналы
   void projectPathChanged();
@@ -141,6 +146,7 @@ signals:
   void indexingStatusChanged();
   void indexBuildRequested(const QString &projectPath,
                            const QString &indexPath);
+
 
 private slots:
 //  void onLlmModelLoaded(bool ok, const QString &error);

@@ -275,6 +275,72 @@ ApplicationWindow {
                 value: silverBrain.frequencyPenalty
                 onMoved: silverBrain.frequencyPenalty = value
             }
+            Label { 
+                text: "GPU layers: " + silverBrain.nGpuLayers + 
+                    (silverBrain.nGpuLayers === 0 ? " (CPU only)" : 
+                    silverBrain.nGpuLayers >= 99 ? " (all GPU)" : ""); 
+                color: "#26251f" 
+            }
+            Slider {
+                id: gpuLayersSlider
+                Layout.fillWidth: true
+                from: 0
+                to: 99
+                stepSize: 1
+                value: silverBrain.nGpuLayers
+                
+                // Визуальная индикация
+                background: Rectangle {
+                    implicitHeight: 4
+                    color: "#d9d6cf"
+                    radius: 2
+                    Rectangle {
+                        width: parent.width * (parent.parent.visualPosition)
+                        height: parent.height
+                        color: silverBrain.nGpuLayers === 0 ? "#e67e22" : 
+                            silverBrain.nGpuLayers >= 99 ? "#27ae60" : "#2f6feb"
+                        radius: 2
+                    }
+                }
+                handle: Rectangle {
+                    implicitWidth: 16
+                    implicitHeight: 16
+                    radius: 8
+                    color: parent.pressed ? "#2564d0" : "#2f6feb"
+                    x: parent.leftPadding + parent.visualPosition * (parent.width - width)
+                    y: parent.topPadding + parent.height / 2 - height / 2
+                }
+                    // Отправляем сигнал только после паузы 500 мс
+                onMoved: {
+                    gpuDebounceTimer.restart()
+                }
+            }
+            // Таймер для debounce
+            Timer {
+                id: gpuDebounceTimer
+                interval: 500  // 500 мс пауза
+                repeat: false
+                onTriggered: {
+                    if (gpuLayersSlider.value !== silverBrain.nGpuLayers) {
+                        silverBrain.nGpuLayers = gpuLayersSlider.value
+                        console.log("GPU layers changed to:", gpuLayersSlider.value)
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pixelSize: 11
+                color: "#6b7280"
+                text: {
+                    if (silverBrain.nGpuLayers === 0)
+                        return "⚠ CPU mode: stable for multimodal, slower (~3-7 t/s)"
+                    else if (silverBrain.nGpuLayers >= 99)
+                        return "✓ Full GPU: fastest for text (~30-60 t/s), may crash with images"
+                    else
+                        return "⚖ Partial GPU: " + silverBrain.nGpuLayers + " layers on GPU, rest on CPU"
+                }
+            }
 
             Item { Layout.fillHeight: true }   // распорка прижимает всё вверх
         }
@@ -394,7 +460,7 @@ ApplicationWindow {
                     property int currentTokens: 0
                     property int currentFree: 0
                     property string currentSpeed: "0.0"
-                    property string currentStatus: "Thinking..."
+                    property string currentStatus: "💭 Thinking..." 
                     
                     // Формируем живую строку
                     text: "💭 Thinking... Generated: " + currentTokens + 
@@ -502,6 +568,13 @@ ApplicationWindow {
                         onAccepted: {
                             var fileProp = (typeof selectedFile !== 'undefined') ? selectedFile : file;
                             var path = getLocalPath(fileProp);
+
+                                    // Предупреждение если модель на GPU
+                            if (silverBrain.nGpuLayers > 0 && silverBrain.modelLoaded) {
+                                console.log("Warning: Image tasks work better with n_gpu_layers=0")
+                                statusLabel.text = "⚠ Consider setting GPU layers to 0 for images"
+                                statusLabel.color = "#e67e22"
+                            }
                             silverBrain.imagePath = path
                             console.log("Load image from:", path)
                         } 
@@ -588,7 +661,7 @@ ApplicationWindow {
         function onReasoningReceived(piece) {
             // Дописываем в последнее сообщение (пустое, созданное в sendMessage)
             chatModel.appendReasoningToLast(piece)
-            generationStats.currentStatus = "Analyzing chunk..."
+            generationStats.currentStatus = "🧠 Reasoning..."
         }
         function onTokensGenerated(count) {
             generationStats.currentTokens = count
@@ -617,6 +690,7 @@ ApplicationWindow {
         function onPromptProgress(p) {
             promptBar.visible = true
             promptBar.value = p
+            generationStats.currentStatus = "📥 Processing prompt..."
         }
         function onGenSpeed(tps) {
            // liveStats.text = "Speed: " + Number(tps).toFixed(1) + " ток/с"

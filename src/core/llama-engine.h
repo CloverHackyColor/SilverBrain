@@ -52,7 +52,7 @@ public slots:
   bool saveHistory(const QString &path);
   bool loadHistory(const QString &path);
 
-  bool load(const QString &modelPath, QString mmprojPath, int nCtx);
+  bool load(const QString &modelPath, QString mmprojPath, int nCtx, int nGpuLayers);
   void generateAsync(const QString &prompt, const QString &imagePath,
                      float temperature, float repeatPenalty,
                      float presencePenalty, float frequencyPenalty);
@@ -62,7 +62,6 @@ public slots:
  // void generateFromHistory(); // Для возобновления без нового пользовательского промпта     
   bool checkForToolCall(const std::string &text, QString &name, QString &args);    
   bool tryParseToolCall(const QString &jsonStr, QString &name, QString &args);
-
 
 signals:
   void modelLoaded(bool ok, const QString &error);
@@ -176,7 +175,7 @@ private:
   QString m_mtpDraftPath;  
 
   std::set<llama_token> m_stopTokens;
-
+  bool m_gpuEnabled = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -207,7 +206,9 @@ class LlamaEngine : public QObject {
   //Q_PROPERTY(bool mtpEnabled READ mtpEnabled NOTIFY mtpEnabledChanged)     
   Q_PROPERTY(int speculationMode READ speculationMode WRITE setSpeculationMode
                NOTIFY speculationModeChanged)
-  Q_PROPERTY(int specActive READ specActive NOTIFY specActiveChanged)          
+  Q_PROPERTY(int specActive READ specActive NOTIFY specActiveChanged)      
+  Q_PROPERTY(int nGpuLayers READ nGpuLayers WRITE setNGpuLayers NOTIFY nGpuLayersChanged)
+    
 
 public:
   explicit LlamaEngine(QObject *parent = nullptr);
@@ -244,6 +245,8 @@ public:
   int speculationMode() const { return m_speculationMode; }
   int specActive() const { return m_specActive; }
  
+  int nGpuLayers() const { return m_nGpuLayers; }
+  void setNGpuLayers(int layers);
 
   void setContextSize(int v) {
     if (v == m_contextSize)
@@ -322,7 +325,7 @@ signals:
   // Внутренние: уводят работу в поток
   void clearHistoryRequested();
   void loadRequested(const QString &modelPath, const QString &mmprojPath,
-                     int nCtx);
+                     int nCtx, int nGpuLayers);
   void generateRequested(const QString &prompt, const QString &imagePath,
                          float temperature, float repeatPenalty,
                          float presencePenalty, float frequencyPenalty);
@@ -336,6 +339,7 @@ signals:
   void speculationModeChanged();
   void specActiveChanged();
   void speculationRequested(int mode); // внутренний: уводит команду в поток
+  void nGpuLayersChanged();
 
 private slots:
   void onWorkFinished(); // снимает busy по завершении любой операции
@@ -366,6 +370,7 @@ private:
   QString m_imagePath;
   QString m_modelPath;        // путь последней модели (свой, а не из воркера!)
   bool    m_pendingReload = false;
+  int m_nGpuLayers = 99; 
 
   void detectMtp();          // вызывать после загрузки модели
   void applyMtpState();      // создаёт/убивает спекулятор по флагу
