@@ -47,6 +47,7 @@ public:
 public slots:
   Q_INVOKABLE void clearHistory();
   Q_INVOKABLE void unload(); 
+  Q_INVOKABLE void compactHistory(); 
 
   bool saveHistory(const QString &path);
   bool loadHistory(const QString &path);
@@ -61,6 +62,7 @@ public slots:
  // void generateFromHistory(); // Для возобновления без нового пользовательского промпта     
   bool checkForToolCall(const std::string &text, QString &name, QString &args);    
   bool tryParseToolCall(const QString &jsonStr, QString &name, QString &args);
+
 
 signals:
   void modelLoaded(bool ok, const QString &error);
@@ -241,7 +243,7 @@ public:
   //bool mtpEnabled()  const { return m_mtpEnabled; }
   int speculationMode() const { return m_speculationMode; }
   int specActive() const { return m_specActive; }
-  void compactHistory(); 
+ 
 
   void setContextSize(int v) {
     if (v == m_contextSize)

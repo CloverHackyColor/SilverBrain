@@ -719,7 +719,7 @@ bool LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx) {
   llama_backend_init(); // один раз на процесс — вызов тут, где он единственный
 
   llama_model_params modelParams = llama_model_default_params();
-  modelParams.n_gpu_layers = 0; // задействовать GPU, если он есть =99
+  modelParams.n_gpu_layers = 99; // задействовать GPU, если он есть =99
   modelParams.split_mode = LLAMA_SPLIT_MODE_LAYER; 
   qDebug() << "[SilverBrain] Requesting n_gpu_layers =" << modelParams.n_gpu_layers 
          << "split_mode =" << modelParams.split_mode;
@@ -1626,11 +1626,11 @@ bool LlamaWorker::processTextPrompt(
             }
 
             // Сначала target.
-            fprintf(stderr,
-                "\n[DEBUG-BATCH] mode=%s n_tokens=%d nTok=%d\n",
-                m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
-                batch_prompt.size(),
-                nTok);
+            // fprintf(stderr,
+            //     "\n[DEBUG-BATCH] mode=%s n_tokens=%d nTok=%d\n",
+            //     m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
+            //     batch_prompt.size(),
+            //     nTok);
             if (llama_process(
                     context,
                     LLAMA_PROCESS_TYPE_DECODE,
@@ -2006,7 +2006,7 @@ bool LlamaWorker::checkForToolCall(const std::string &text, QString &name, QStri
     
     if (jsonStart != -1 && jsonEnd > jsonStart) {
         QString jsonStr = qText.mid(jsonStart, jsonEnd - jsonStart + 1);
-        qDebug() << "[SilverBrain] Trying to parse JSON:" << jsonStr;
+//        qDebug() << "[SilverBrain] Trying to parse JSON:" << jsonStr;
         if (tryParseToolCall(jsonStr, name, args)) {
             qDebug() << "[SilverBrain] Tool call detected via raw JSON:" << name;
             return true;
@@ -2306,9 +2306,9 @@ void LlamaEngine::resumeGenerationAfterTool() {
 }
 
 QString LlamaEngine::readFileChunked(const QString &path, int offset, int limit) {
-    const int maxToolResult = 2048; //m_contextSize * 0.5; // Ограничение размера результата инструмента
+    const int maxToolResult = m_contextSize * 0.5; // Ограничение размера результата инструмента
     limit = qMin(limit, maxToolResult);
-  qDebug() << "[SilverBrain] Attempting to read file:" << path << " offset:" << " limit:" << limit;
+  qDebug() << "[SilverBrain] Attempting to read file:" << path << " offset:" << offset << " limit:" << limit;
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
         return QStringLiteral("Error: can't open file%1").arg(path);
@@ -2321,7 +2321,9 @@ QString LlamaEngine::readFileChunked(const QString &path, int offset, int limit)
     
     f.seek(offset);
     QByteArray data = f.read(limit);
-    
+    // Отладка: разные ли куски реально отдаются
+    qDebug() << "[SilverBrain] Chunk hash:" << QString::number(qHash(data), 16)
+             << "first 80 chars:" << QString::fromUtf8(data.left(80));
     QString name = QFileInfo(path).fileName();
     return QStringLiteral("📎 **File: %1** (offset: %2, read: %3 bytes)\n```\n%4\n```")
         .arg(name)
