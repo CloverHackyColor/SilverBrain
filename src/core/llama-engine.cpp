@@ -2259,7 +2259,7 @@ void LlamaEngine::onToolCallRequested(const QString &name, const QString &argume
         m_worker->compactHistory();
         resumeGeneration();
     } else {
-        m_worker->appendToolResult(name, "Ошибка: неизвестный инструмент '" + name + "'");
+        m_worker->appendToolResult(name, "Error: unknown tool '" + name + "'");
         emit addAssistantBubble();
         resumeGeneration();
     }
