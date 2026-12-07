@@ -1,4 +1,5 @@
 #include "llama-engine.h"
+#include "tools.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -30,24 +31,11 @@ QString takeDecodableUtf8(std::string &buf) {
 
 const std::pair<std::string, std::string> kSystemMessage = {
 "system", 
-R"(You are SilverBrain, a helpful coding assistant with access to the 'read_file' tool.
-
-MANDATORY WORKFLOW FOR LARGE FILES:
-1. When asked to analyze a file, read it in chunks using read_file.
-2. After receiving EACH chunk, you MUST:
-   a) First, write your analysis in <think>...</think> tags (what you found, what it means).
-   b) Then decide: do you need more data?
-   c) If yes, immediately call read_file with the next offset.
-   d) If no, provide your final answer AFTER the </think> tag.
-
-TOOL CALL FORMAT:
-<tool_call>{"name": "read_file", "arguments": {"path": "/path", "offset": 0, "limit": 512000}}</tool_call>
-
+R"(You are SilverBrain, a helpful and precise coding assistant.
 CRITICAL RULES:
-- After <tool_call>, STOP immediately.
-- After each tool result, you MUST write <think>...analysis...</think> BEFORE deciding next step.
-- Use <think> tags for ALL intermediate reasoning.
-- Final answer goes AFTER </think>, without any tags.)"
+- Use <think>...</think> tags for ALL intermediate reasoning and analysis before giving a final answer.
+- Final answer goes AFTER the </think> tag.
+- If dynamic tool instructions are provided in the context, follow them exactly.)"
 };
   
 
@@ -1005,6 +993,29 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     }
 
     if (!prompt.isEmpty()) {
+      // === ДИНАМИЧЕСКАЯ ИНЪЕКЦИЯ ИНСТРУМЕНТОВ ===
+      QString dynamicToolPrompt = "";
+      QString lowerPrompt = prompt.toLower();
+      bool toolsNeeded = false;
+
+      for (const auto& tool : kAvailableTools) {
+        for (const auto& trigger : tool.triggers) {
+          if (lowerPrompt.contains(trigger.toLower())) {
+            dynamicToolPrompt += "--- DYNAMIC TOOL INSTRUCTIONS ---\n" + tool.instruction + "\n";
+            toolsNeeded = true;
+            break; // Триггер найден, переходим к проверке следующего инструмента
+          }
+        }
+      }
+
+      // Если инструменты нужны, добавляем их инструкцию как отдельное "system" 
+      // сообщение ПРЯМО ПЕРЕД сообщением пользователя. 
+      // Шаблон llama_chat_apply_template (ChatML/Qwen) корректно это обработает.
+      if (toolsNeeded) {
+        qDebug() << "[SilverBrain] Injecting dynamic tool instructions for this turn.";
+        history.emplace_back("system", dynamicToolPrompt.toStdString());
+      }
+      // ============================================
         history.emplace_back("user", userText);
     }
     
