@@ -1,10 +1,15 @@
 #include "llama-engine.h"
 #include "tools.h"
+#include "mtmd-helper.h"
+#include "mtmd.h"
+#include "web-fetch.h"
+#include "web-search.h"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QSettings>
 #include <optional>
+#include <QUrlQuery>
 
 extern "C" {
 #include "ggml.h"
@@ -1001,9 +1006,14 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       for (const auto& tool : kAvailableTools) {
         for (const auto& trigger : tool.triggers) {
           if (lowerPrompt.contains(trigger.toLower())) {
-            dynamicToolPrompt += "--- DYNAMIC TOOL INSTRUCTIONS ---\n" + tool.instruction + "\n";
+            QString instr = tool.instruction;
+            // Для search_web подставляем динамическую инструкцию
+            if (tool.name == "search_web") {
+              instr = searchWebInstruction();
+            }
+            dynamicToolPrompt += "--- DYNAMIC TOOL INSTRUCTIONS ---\n" + instr + "\n";
             toolsNeeded = true;
-            break; // Триггер найден, переходим к проверке следующего инструмента
+            break;
           }
         }
       }
@@ -2046,6 +2056,7 @@ void LlamaWorker::appendToolResult(const QString &toolName, const QString &resul
 LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
   m_worker = new LlamaWorker(); // без parent: владелец — поток
   m_worker->moveToThread(&m_thread);
+  m_networkManager = new QNetworkAccessManager(this);
 
   connect(this, &LlamaEngine::loadRequested, m_worker, &LlamaWorker::load,
           Qt::QueuedConnection);
@@ -2246,34 +2257,92 @@ void LlamaEngine::setSpeculationMode(int mode) {
 }
 
 void LlamaEngine::onToolCallRequested(const QString &name, const QString &argumentsJson) {
-    if (name == "read_file") {
-        QJsonDocument doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
-        QJsonObject obj = doc.object();
-        
-        // Поддерживаем разные варианты ключей для аргументов
-        QJsonValue argsValue = obj["arguments"];
-        if (argsValue.isNull()) argsValue = obj["args"];
-        if (argsValue.isNull()) argsValue = obj["parameters"];
-        
-        QJsonObject args = argsValue.toObject();
-        
-        QString path = args["path"].toString();
-        int offset = args["offset"].toInt(0);
-        int limit = args["limit"].toInt(512 * 1024);
+  if (name == "read_file") {
+    QJsonDocument doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
+    QJsonObject obj = doc.object();
 
-        QString result = readFileChunked(path, offset, limit);
-        
-        m_worker->appendToolResult(name, result);
-        // Создаём новый пузырь для размышлений модели над этим чанком
-        emit addAssistantBubble();
-        // Сворачиваем историю перед следующим вызовом
-        m_worker->compactHistory();
-        resumeGeneration();
-    } else {
-        m_worker->appendToolResult(name, "Error: unknown tool '" + name + "'");
-        emit addAssistantBubble();
-        resumeGeneration();
+    // Поддерживаем разные варианты ключей для аргументов
+    QJsonValue argsValue = obj["arguments"];
+    if (argsValue.isNull()) argsValue = obj["args"];
+    if (argsValue.isNull()) argsValue = obj["parameters"];
+
+    QJsonObject args = argsValue.toObject();
+
+    QString path = args["path"].toString();
+    int offset = args["offset"].toInt(0);
+    int limit = args["limit"].toInt(512 * 1024);
+
+    QString result = readFileChunked(path, offset, limit);
+
+    m_worker->appendToolResult(name, result);
+    // Создаём новый пузырь для размышлений модели над этим чанком
+    emit addAssistantBubble();
+    // Широко закрываем историю перед следующим вызовом
+    m_worker->compactHistory();
+    resumeGeneration();
+  }
+  else if (name == "search_web") {
+    QJsonDocument doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
+    QJsonObject obj = doc.object();
+    QJsonValue argsValue = obj["arguments"];
+    if (argsValue.isNull()) argsValue = obj["args"];
+    if (argsValue.isNull()) argsValue = obj["parameters"];
+    QJsonObject args = argsValue.toObject();
+
+    QString query = args["query"].toString();
+    int maxResults = args["max_results"].toInt(5);
+
+    if (query.isEmpty()) {
+      m_worker->appendToolResult(name, "Error: query is empty");
     }
+    else {
+      auto engines = SearchEngineStore::load();
+      int activeIdx = SearchEngineStore::activeIndex();
+
+      if (engines.isEmpty() || activeIdx < 0 || activeIdx >= engines.size()) {
+        m_worker->appendToolResult(name, "Error: no search engine configured");
+      }
+      else {
+        qDebug() << "[SilverBrain] Searching web via" << engines[activeIdx].name
+          << "for:" << query;
+        QString result = WebSearch::run(engines[activeIdx], query, maxResults);
+        m_worker->appendToolResult(name, result);
+      }
+    }
+
+    emit addAssistantBubble();
+    m_worker->compactHistory();
+    resumeGeneration();
+  }
+  else if (name == "fetch_url") {
+    QJsonDocument doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
+    QJsonObject obj = doc.object();
+    QJsonValue argsValue = obj["arguments"];
+    if (argsValue.isNull()) argsValue = obj["args"];
+    if (argsValue.isNull()) argsValue = obj["parameters"];
+    QJsonObject args = argsValue.toObject();
+
+    QString url = args["url"].toString();
+    int maxChars = args["max_chars"].toInt(100000);
+
+    if (url.isEmpty()) {
+      m_worker->appendToolResult(name, "Error: url is empty");
+    }
+    else {
+      qDebug() << "[SilverBrain] Fetching URL:" << url;
+      QString result = WebFetch::fetch(url, maxChars);
+      m_worker->appendToolResult(name, result);
+    }
+
+    emit addAssistantBubble();
+    m_worker->compactHistory();
+    resumeGeneration();
+  }
+  else {
+    m_worker->appendToolResult(name, "Error: unknown tool '" + name + "'");
+    emit addAssistantBubble();
+    resumeGeneration();
+  }
 }
 
 void LlamaEngine::resumeGenerationAfterTool() {
@@ -2371,6 +2440,16 @@ void LlamaWorker::compactHistory() {
                     .arg(size)
                     .toStdString();
             }
+            // Парсим: "🔍 **Search results for: 'query'**"
+            QRegularExpression reSearch(R"(🔍 \*\*Search results for: '([^']+)'\*\*)");
+            QRegularExpressionMatch matchSearch = reSearch.match(toolText);
+            if (matchSearch.hasMatch()) {
+              QString query = matchSearch.captured(1);
+              //int resultCount = toolText.count(QStringLiteral("• "));
+              int resultCount = toolText.count(QRegularExpression(R"((^|\n)\d+\. )"));
+              history[i].second = QString("[Web search analyzed: '%1', %2 results reviewed]")
+                .arg(query).arg(resultCount).toStdString();
+            }
         }
     }
     
@@ -2391,4 +2470,100 @@ void LlamaEngine::setNGpuLayers(int layers) {
     m_nGpuLayers = layers;
     emit nGpuLayersChanged();
     qDebug() << "[SilverBrain] n_gpu_layers changed to:" << layers;
+}
+
+QString LlamaEngine::searchWeb(const QString& query, int maxResults) {
+  if (!m_networkManager) {
+    return QStringLiteral("Error: Network manager not initialized");
+  }
+
+  QString cacheKey = QString("%1|%2").arg(query).arg(maxResults);
+  if (m_searchCache.contains(cacheKey)) {
+    qDebug() << "[SilverBrain] Search cache hit for:" << query;
+    return m_searchCache[cacheKey];
+  }
+
+  // Формируем URL для DuckDuckGo Instant Answer API
+  QUrl url("https://api.duckduckgo.com/");
+  QUrlQuery urlQuery;
+  urlQuery.addQueryItem("q", query);
+  urlQuery.addQueryItem("format", "json");
+  urlQuery.addQueryItem("no_html", "1");
+  urlQuery.addQueryItem("skip_disambig", "1");
+  url.setQuery(urlQuery);
+
+  QNetworkRequest request(url);
+  request.setHeader(QNetworkRequest::UserAgentHeader,
+    "SilverBrain/1.0 (Local AI Assistant)");
+
+  // Синхронный запрос (LlamaWorker и так в отдельном потоке)
+  QNetworkReply* reply = m_networkManager->get(request);
+
+  if (reply->error() != QNetworkReply::NoError) {
+    return QStringLiteral("Error: Cannot access the internet (%1). "
+      "Please check your connection or continue without web search.")
+      .arg(reply->errorString());
+  }
+
+  QEventLoop loop;
+  connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+
+  // Таймаут 15 секунд, чтобы не блокировать генерацию навсегда
+  QTimer timeout;
+  // Исправленный способ подключения таймера к выходу из цикла
+  connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+  timeout.setSingleShot(true);
+  timeout.start(15000); // Запуск таймера на 15 секунд
+  loop.exec();
+
+  if (reply->error() != QNetworkReply::NoError) {
+    QString error = reply->errorString();
+    reply->deleteLater();
+    return QStringLiteral("Error: Network request failed - %1").arg(error);
+  }
+
+  QByteArray responseData = reply->readAll();
+  reply->deleteLater();
+
+  // Парсим JSON-ответ
+  QJsonParseError parseError;
+  QJsonDocument doc = QJsonDocument::fromJson(responseData, &parseError);
+
+  if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+    return QStringLiteral("Error: Failed to parse search results");
+  }
+
+  QJsonObject root = doc.object();
+  QString result;
+
+  // 1. Основной ответ (Abstract)
+  QString abstractText = root["AbstractText"].toString();
+  QString abstractSource = root["AbstractSource"].toString();
+  if (!abstractText.isEmpty()) {
+    result += QStringLiteral("📖 **Summary** (from %1):\n%2\n\n")
+      .arg(abstractSource, abstractText);
+  }
+
+  // 2. Связанные темы (Related Topics)
+  QJsonArray relatedTopics = root["RelatedTopics"].toArray();
+  int count = 0;
+  for (const QJsonValue& topic : relatedTopics) {
+    if (count >= maxResults) break;
+
+    QJsonObject topicObj = topic.toObject();
+    QString text = topicObj["Text"].toString();
+    QString firstUrl = topicObj["FirstURL"].toString();
+
+    if (!text.isEmpty()) {
+      result += QStringLiteral("• %1\n  🔗 %2\n\n").arg(text, firstUrl);
+      count++;
+    }
+  }
+
+  if (result.isEmpty()) {
+    return QStringLiteral("No relevant results found for query: '%1'").arg(query);
+  }
+
+  return QStringLiteral("🔍 **Search results for: '%1'**\n\n%2")
+    .arg(query, result);
 }

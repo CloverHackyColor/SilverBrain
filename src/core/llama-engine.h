@@ -1,21 +1,22 @@
 #pragma once
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QString>
 #include <QThread>
-#include <QVariantList>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QTimer>
+#include <QVariantList>
 
 #include <atomic>
 #include <chrono>
@@ -357,6 +358,10 @@ private:
   QString readFileChunked(const QString &path, int offset, int limit);
 
   QThread m_thread;
+  QNetworkAccessManager* m_networkManager = nullptr;
+  QString searchWeb(const QString& query, int maxResults);
+  QHash<QString, QString> m_searchCache;
+
   LlamaWorker *m_worker = nullptr;
   bool m_busy = false;
   bool m_loading = false;

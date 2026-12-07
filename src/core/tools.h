@@ -1,0 +1,69 @@
+#pragma once
+#include "search-engine.h"
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+struct ToolDefinition {
+  QString name;
+  QStringList triggers; //  лючевые слова или теги, активирующие инструмент
+  QString instruction;  // »нструкци¤, котора¤ будет динамически добавлена в промпт
+};
+
+// read_file Ч статическа¤ инструкци¤
+const ToolDefinition kReadFileTool = {
+    "read_file",
+    {"<read_file>", "прочитай файл", "read file", "проанализируй файл",
+     "открой файл", "читай файл", "посмотри в файле"},
+    "DYNAMIC TOOL AVAILABLE: read_file(path: str, offset: int = 0, limit: int = 512000).\n"
+    "MANDATORY WORKFLOW:\n"
+    "1. Call EXACTLY: <tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"...\", \"offset\": 0, \"limit\": 512000}}</tool_call>\n"
+    "2. After receiving the chunk, write analysis in <think>...</think>.\n"
+    "3. Decide if you need more data. If yes, call read_file with next offset. If no, provide final answer AFTER </think>.\n"
+    "CRITICAL: Stop generating immediately after </tool_call>."
+};
+
+// search_web Ч инструкци¤ формируетс¤ динамически
+inline QString searchWebInstruction() {
+  auto engines = SearchEngineStore::load();
+  int activeIdx = SearchEngineStore::activeIndex();
+
+  if (engines.isEmpty() || activeIdx < 0 || activeIdx >= engines.size()) {
+    return "TOOL search_web is NOT configured. Ask the user to add a search engine in settings.";
+  }
+
+  const auto& engine = engines[activeIdx];
+  return QStringLiteral(
+    "DYNAMIC TOOL AVAILABLE: search_web(query: str, max_results: int = 5).\n"
+    "ACTIVE SEARCH ENGINE: %1\n"
+    "MANDATORY WORKFLOW:\n"
+    "1. Call EXACTLY: <tool_call>{\"name\": \"search_web\", \"arguments\": {\"query\": \"...\", \"max_results\": 5}}</tool_call>\n"
+    "2. After receiving results, analyze them in <think>...</think>.\n"
+    "3. If you need more info, call search_web again with refined query.\n"
+    "4. Provide final answer AFTER </think>.\n"
+    "CRITICAL: Stop generating immediately after </tool_call>."
+  ).arg(engine.name);
+}
+
+const ToolDefinition kSearchWebTool = {
+    "search_web",
+    {"<search_web>", "найди в интернете", "поиск в web", "погугли",
+     "search web", "найди информацию", "что говорит интернет"},
+    "" // instruction заполн¤етс¤ динамически через searchWebInstruction()
+};
+
+// fetch_url Ч статическа¤ инструкци¤
+const ToolDefinition kFetchUrlTool = {
+    "fetch_url",
+    {"<fetch_url>", "прочитай страницу", "открой ссылку", "fetch url",
+     "read page", "прочитай по ссылке", "что на этой странице"},
+    "DYNAMIC TOOL AVAILABLE: fetch_url(url: str, max_chars: int = 100000).\n"
+    "MANDATORY WORKFLOW:\n"
+    "1. Call EXACTLY: <tool_call>{\"name\": \"fetch_url\", \"arguments\": {\"url\": \"https://...\", \"max_chars\": 100000}}</tool_call>\n"
+    "2. After receiving the page content, analyze it in <think>...</think>.\n"
+    "3. Provide final answer AFTER </think>.\n"
+    "CRITICAL: Stop generating immediately after </tool_call>."
+};
+
+// √лобальный реестр доступных инструментов.
+const QVector<ToolDefinition> kAvailableTools = { kReadFileTool, kSearchWebTool, kFetchUrlTool };
