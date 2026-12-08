@@ -810,7 +810,7 @@ qDebug() << "[SilverBrain] Context flash_attn explicitly set to false, threads =
       //          << "):" << cand.path;
 
       mtmd_context_params mparams = mtmd_context_params_default();
-      mparams.use_gpu = false; //m_gpuEnabled;
+      mparams.use_gpu = m_gpuEnabled;
       mparams.media_marker = mtmd_default_marker();
       
       qDebug() << "[SilverBrain] mmproj use_gpu ="
