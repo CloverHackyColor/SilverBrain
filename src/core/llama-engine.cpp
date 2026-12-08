@@ -810,9 +810,12 @@ qDebug() << "[SilverBrain] Context flash_attn explicitly set to false, threads =
       //          << "):" << cand.path;
 
       mtmd_context_params mparams = mtmd_context_params_default();
-      mparams.use_gpu = m_gpuEnabled;
+      mparams.use_gpu = false; //m_gpuEnabled;
       mparams.media_marker = mtmd_default_marker();
-      qDebug() << "[SilverBrain] mmproj use_gpu =" << m_gpuEnabled;
+      
+      qDebug() << "[SilverBrain] mmproj use_gpu ="
+              << mparams.use_gpu
+              << "(forced CPU test)";
       mtmd_context *trial =
           mtmd_init_from_file(cand.path.toStdString().c_str(), model, mparams);
       if (trial) {
