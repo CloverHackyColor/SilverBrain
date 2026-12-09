@@ -1,5 +1,7 @@
 
 import QtQuick 2.15
+import QtQuick.Controls 2.15
+import Qt.labs.platform 1.1
 
 // ChatBubble.qml
 Item {
@@ -8,10 +10,60 @@ Item {
     property bool isUser
     property string messageText
     property string reasoningText
-    property bool reasoningExpanded: false
+    property bool reasoningExpanded: true
     property bool streaming: false
 
     implicitHeight: bubble.implicitHeight
+
+        // Функция разбиения контента на текстовые и SVG-сегменты
+    function splitContent(text) {
+        var segments = [];
+        // Регулярное выражение для поиска SVG-блоков
+        // Поддерживает: ```xml ... ```, ```svg ... ```, и голые <svg>...</svg>
+        var svgPattern = /(```(?:xml|svg)\s*([\s\S]*?)```)|(<svg[\s\S]*?<\/svg>)/gi;
+        
+        var lastIndex = 0;
+        var match;
+        
+        while ((match = svgPattern.exec(text)) !== null) {
+            // Текст перед SVG-блоком
+            if (match.index > lastIndex) {
+                segments.push({
+                    type: "text",
+                    content: text.substring(lastIndex, match.index)
+                });
+            }
+            
+            // Извлекаем чистый SVG-код
+            var svgCode = match[2] || match[3] || "";
+            svgCode = svgCode.trim();
+            
+            // Проверяем, что это действительно валидный SVG
+            if (svgCode.toLowerCase().indexOf("<svg") !== -1) {
+                segments.push({ type: "svg", content: svgCode });
+            } else {
+                segments.push({ type: "text", content: match[1] || svgCode });  // не терять блок
+            }
+            
+            lastIndex = match.index + match[0].length;
+        }
+        
+        // Остаток текста после последнего SVG
+        if (lastIndex < text.length) {
+            segments.push({
+                type: "text",
+                content: text.substring(lastIndex)
+            });
+        }
+        
+        return segments;
+    }
+
+    TextMetrics {
+        id: msg
+        text: root.messageText
+        font.family: "Segoe UI, Arial, Consolas, sans-serif"
+    }
 
     Rectangle {
         id: bubble
@@ -19,28 +71,19 @@ Item {
         anchors.left: root.isUser ? undefined : parent.left
         anchors.right: root.isUser ? parent.right : undefined
 
-    //    width: root.reasoningText.length > 0
-    //        ? parent.width * 0.8
-    //        : Math.min(parent.width * 0.8,
-    //                    Math.max(120, msg.implicitWidth + 24))
         width: !root.isUser && root.reasoningText.length > 0
         ? parent.width * 0.8
         : Math.min(parent.width * 0.8,
-                    Math.max(120, msg.implicitWidth + 24))
+                    Math.max(120, msg.width + 24))
 
         implicitHeight: content.implicitHeight + 20
 
      //   color: root.isUser ? "#e8efff" : "#f3f3f0"
          // Различаем reasoning и answer визуально
         color: {
-            if (model.role === "assistant") {
-                // Если есть reasoning и нет text — это пузырь размышлений
-                if (reasoningText && !messageText) 
-                    return "#f0f4ff"  // Голубоватый фон для reasoning
-                else
-                    return "#ffffff"  // Белый фон для финального ответа
-            }
-            return "#e3f2fd"  // Фон для user
+            if (!root.isUser && root.reasoningText.length > 0 && !root.messageText)
+                return "#f0f4ff"          // пузырь размышлений
+            return root.isUser ? "#e3f2fd" : "#ffffff"
         }
         radius: 10
 
@@ -107,21 +150,126 @@ Item {
                 //onTextChanged: console.log("[CHAT] R len =", text.length)
             }
 
-            // Обычный ответ
-            TextEdit {
-                id: msg
-
-                readOnly: true
-                selectByMouse: true
-                textFormat: Text.MarkdownText
-                wrapMode: TextEdit.Wrap
-
+            // Основной контент: разбитый на текст и SVG
+            Column {
                 width: content.width
-                height: implicitHeight
+                spacing: 8
 
-                text: root.messageText
-                color: root.isUser ? "#1f4fa3" : "#26251f"
+                Repeater {
+                    model: root.messageText ? splitContent(root.messageText) : []
+
+                    delegate: Column {
+                        id: segRoot
+                        width: parent.width
+                        spacing: 8
+                        property var seg: modelData
+
+                        // Текстовый сегмент
+                        TextEdit {
+                            visible: segRoot.seg.type === "text"
+                            readOnly: true
+                            selectByMouse: true
+                            textFormat: Text.MarkdownText
+                            wrapMode: TextEdit.Wrap
+                            width: segRoot.width
+                            height: visible ? implicitHeight : 0
+                            text: visible ? segRoot.seg.content : ""
+                            color: root.isUser ? "#1f4fa3" : "#26251f"
+                            font.family: "Segoe UI, Arial, Consolas, sans-serif"
+                        }
+
+                        // SVG-сегмент
+                        Column {
+                            visible: segRoot.seg.type === "svg"
+                            width: segRoot.width
+                            spacing: 4
+
+                            Row {
+                                spacing: 6
+                                anchors.horizontalCenter: parent.horizontalCenter
+
+                                Text {
+                                    text: "🎨 SVG Preview"
+                                    color: "#2e7d32"
+                                    font.bold: true
+                                    font.pixelSize: 12
+                                }
+
+                                Button {
+                                    text: "📋 Copy SVG"
+                                    font.pixelSize: 10
+                                    implicitHeight: 24
+                                    background: Rectangle {
+                                        radius: 4
+                                        color: parent.pressed ? "#d4edda" : "#e8f5e9"
+                                        border.color: "#2e7d32"
+                                        border.width: 1
+                                    }
+                                    onClicked: chatModel.copyToClipboard(segRoot.seg.content)
+                                }
+
+                                Button {
+                                    text: "💾 Save SVG"
+                                    font.pixelSize: 10
+                                    implicitHeight: 24
+                                    background: Rectangle {
+                                        radius: 4
+                                        color: parent.pressed ? "#d4edda" : "#e8f5e9"
+                                        border.color: "#2e7d32"
+                                        border.width: 1
+                                    }
+                                    onClicked: saveSvgDialog.open()
+                                }
+                            }
+
+                            Rectangle {
+                                width: parent.width
+                                height: Math.min(400, svgImage.implicitHeight + 20)
+                                color: "#fafafa"
+                                border.color: "#e0e0e0"
+                                border.width: 1
+                                radius: 8
+
+                                Image {
+                                    id: svgImage
+                                    anchors.centerIn: parent
+                                    source: "data:image/svg+xml;utf8," + encodeURIComponent(segRoot.seg.content)
+                                    sourceSize.width: Math.min(parent.width - 20, 600)
+                                    fillMode: Image.PreserveAspectFit
+
+                                    Text {
+                                        visible: parent.status === Image.Error
+                                        anchors.centerIn: parent
+                                        text: "⚠ SVG render error"
+                                        color: "#c62828"
+                                    }
+                                }
+
+                                FileDialog {
+                                    id: saveSvgDialog
+                                    title: "Save SVG file"
+                                    fileMode: FileDialog.SaveFile
+                                    nameFilters: ["SVG files (*.svg)"]
+                                    defaultSuffix: "svg"
+                                    folder: Qt.resolvedUrl(StandardPaths.writableLocation(StandardPaths.DocumentsLocation))
+                                    onAccepted: {
+                                        var path = file.toString();
+                                        if (path.startsWith("file://")) {
+                                            path = decodeURIComponent(path.substring(7));
+                                            if (Qt.platform.os === "windows" && path.length >= 3 && path[0] === "/" && path[2] === ":")
+                                                path = path.substring(1);
+                                        }
+                                        var xhr = new XMLHttpRequest();
+                                        xhr.open("PUT", "file://" + path, false);
+                                        xhr.send(segRoot.seg.content);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
+
         }
         CopyButton {
             visible: !root.isUser && root.messageText.length > 0 && !root.streaming

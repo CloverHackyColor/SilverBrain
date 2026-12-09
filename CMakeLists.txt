@@ -29,8 +29,8 @@ if(APPLE AND NOT DEFINED CMAKE_PREFIX_PATH)
     list(PREPEND CMAKE_PREFIX_PATH "/opt/local/libexec/qt6")
 endif()
 # Пробуем Qt6, при отсутствии — Qt5
-find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Quick QuickControls2 Widgets Network)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Quick QuickControls2 Widgets Network)
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Quick QuickControls2 Widgets Network Svg)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Quick QuickControls2 Widgets Network Svg)
 
 
 message(STATUS "Using Qt ${QT_VERSION_MAJOR}: ${Qt${QT_VERSION_MAJOR}_DIR}")
@@ -357,6 +357,7 @@ target_link_libraries(SilverBrain
     Qt${QT_VERSION_MAJOR}::QuickControls2
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network
+    Qt${QT_VERSION_MAJOR}::Svg
     llama-common
     mtmd 
     tree-sitter 

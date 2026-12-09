@@ -608,9 +608,11 @@ void LlamaWorker::initSpeculative(SpecMode mode, const QString &mtpPath) {
     }
     spec_params.speculative.types = {COMMON_SPECULATIVE_TYPE_DRAFT_MTP};
     spec_params.speculative.draft.n_max = 5;
-    if (!mtpPath.isEmpty())
+    if (!mtpPath.isEmpty()) {
       spec_params.speculative.draft.mparams.path = mtpPath.toStdString();
-  } else {
+    }
+
+  } else if (mode == SpecMode::NgramSimple){
     // ngram-simple: черновик строится по совпадениям n-грамм в истории
     // токенов. Никакой draft-модели и draft-контекста не нужно.
     qDebug() << "[SilverBrain] Initializing ngram-simple speculative "
@@ -620,6 +622,19 @@ void LlamaWorker::initSpeculative(SpecMode mode, const QString &mtpPath) {
     spec_params.speculative.ngram_simple.size_m = 48;  // длина черновика
     spec_params.speculative.ngram_simple.min_hits = 1;
     spec_params.speculative.draft.n_max = 64; // в docs для ngram рекомендуют до 64
+   
+  } else if (mode == SpecMode::NgramMap) {
+    qDebug() << "[SilverBrain] Initializing ngram-map-k speculative decoding";
+    spec_params.speculative.types = {COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K};
+    spec_params.speculative.ngram_map_k.size_n = 12;
+    spec_params.speculative.ngram_map_k.size_m = 48;
+    spec_params.speculative.ngram_map_k.min_hits = 1;
+    spec_params.speculative.draft.n_max = 64;
+  } else if (mode == SpecMode::NgramCache) {
+    qDebug() << "[SilverBrain] Initializing ngram-cache speculative decoding";
+    spec_params.speculative.types = {COMMON_SPECULATIVE_TYPE_NGRAM_CACHE};
+    // ngram-cache в llama.cpp по умолчанию использует n_draft = 8
+    spec_params.speculative.draft.n_max = 8; 
   }
 
   try {
@@ -2252,7 +2267,7 @@ void LlamaEngine::loadHistoryFrom(const QUrl &url) {
 }
 
 void LlamaEngine::setSpeculationMode(int mode) {
-  if (mode < 0 || mode > 2 || mode == m_speculationMode)
+  if (mode < 0 || mode > 4 || mode == m_speculationMode)
     return;
   m_speculationMode = mode;
   emit speculationModeChanged();

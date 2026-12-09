@@ -66,7 +66,7 @@ ApplicationWindow {
                 id: specModeBox
                 Layout.fillWidth: true
                 enabled: !silverBrain.busy && !silverBrain.loading
-                model: ["Off", "MTP", "N-gram"]
+                model: ["Off", "MTP", "N-gram Simple", "N-gram Map", "N-gram Cache"]
                 currentIndex: silverBrain.speculationMode
                 onActivated: (index) => silverBrain.speculationMode = index
             }

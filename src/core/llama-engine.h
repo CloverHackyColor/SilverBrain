@@ -166,7 +166,13 @@ private:
   common_speculative_init_result_ptr spec_init;
 
   // Состояние, нужное для повторной инициализации без перечитывания GGUF
-  enum class SpecMode : int { Off = 0, Mtp = 1, NgramSimple = 2 };
+  enum class SpecMode : int {
+     Off = 0,
+      Mtp = 1,
+      NgramSimple = 2,      
+      NgramMap = 3,
+      NgramCache = 4
+    };
   
     // Один и тот же метод теперь обслуживает оба режима
   void initSpeculative(SpecMode mode, const QString &mtpPath);
