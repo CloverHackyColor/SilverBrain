@@ -1066,6 +1066,9 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     // 3. Обработка промпта (выбор ветки)
     bool promptOk = false;
     if (hasImage) {
+        // Превью для истории чата: 96 px по вертикали, гладкое масштабирование.
+        // Делаем до токенизации — быстрое (~десятки мс) и путь ещё точно жив
+        emit imageReceived(imagePath);  
         promptOk = processImagePrompt(imagePath, userText, nCtx, nextPos,
                                       nPromptTokens, promptSec, promptStart, bmp);
     } else {

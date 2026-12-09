@@ -85,6 +85,7 @@ signals:
   void specModeActiveChanged(int mode); // фактически активный режим после применения
   void specRequestedChanged(int mode);  // выбранный режим (в т.ч. авто-выбор при загрузке)
   void toolCallRequested(const QString &name, const QString &argumentsJson);
+  void imageReceived(const QString &originalPath);
 
 private:
   bool ensureLoaded();
@@ -138,7 +139,7 @@ private:
 
   QString currentModelPath;
   QString currentMmprojPath;
-  //QString currentMtpPath;
+ 
 
   std::string channelHold;
   bool insideChannel = false;
@@ -229,7 +230,6 @@ public:
   Q_INVOKABLE QString readFile(const QString &path);
   Q_INVOKABLE void saveHistoryAs(const QUrl &url);
   Q_INVOKABLE void loadHistoryFrom(const QUrl &url);
-  //Q_INVOKABLE void setMtpEnabled(bool on);
   Q_INVOKABLE void setSpeculationMode(int mode);
   Q_INVOKABLE void reloadModel();
 

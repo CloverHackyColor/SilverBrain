@@ -12,6 +12,7 @@ struct ChatMessage {
   QString role;
   QString text;
   QString reasoning; // рассуждения модели (для отладки)
+  QString imagePath; // превью картинки юзера (путь к файлу-миниатюре)
   bool streaming = false;
 };
 
@@ -25,6 +26,7 @@ public:
     TextRole,                    // текст сообщения
     ReasoningRole,
     StreamingRole,               // true, если ассистент стримит
+    ImageRole,                   // превью пользовательской картинки
   };
 
   explicit ChatModel(QObject *parent = nullptr);
@@ -38,6 +40,8 @@ public:
 
   // --- QML API ---
   Q_INVOKABLE void addMessage(const QString &role, const QString &text);
+  Q_INVOKABLE void setLastImage(const QString &thumbPath);      
+  Q_INVOKABLE QString makeThumbnail(const QString &srcPath);    
   Q_INVOKABLE void appendToLast(const QString &piece); // для стриминга
   Q_INVOKABLE void appendReasoningToLast(const QString &piece);
   Q_INVOKABLE void clear();

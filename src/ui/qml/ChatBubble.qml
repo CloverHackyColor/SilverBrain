@@ -12,6 +12,7 @@ Item {
     property string reasoningText
     property bool reasoningExpanded: true
     property bool streaming: false
+    property string imageSource: "" 
 
     implicitHeight: bubble.implicitHeight
 
@@ -112,6 +113,34 @@ Item {
             anchors.margins: 12
 
             spacing: 8
+
+            // Превью изображения, приложенного пользователем
+            Image {
+                visible: root.isUser && root.imageSource.length > 0
+                source: root.imageSource
+                asynchronous: true
+                fillMode: Image.PreserveAspectFit
+
+                height: 96
+                width: sourceSize.height > 0
+                    ? Math.round(96 * sourceSize.width / sourceSize.height)
+                    : 128
+                sourceSize.height: 96   // декодировать в память тоже только 96 px
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.color: "#d0d7de"
+                    border.width: 1
+                    radius: 4
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Qt.openUrlExternally(root.imageSource)
+                }
+            }            
 
             // Сворачиваемый заголовок reasoning
             Item {
