@@ -59,6 +59,22 @@ Item {
         return segments;
     }
 
+    function sanitizeSvg(code) {
+        var s = code;
+
+        // y2="68/> → y2="68"/>  (закрываем потерянную кавычку)
+        s = s.replace(/="([^"<>]*)\/>/g, '="$1"/>');
+
+        // Если нет ни stroke, ни fill — оборачиваем содержимое в группу
+        // с дефолтной обводкой; элементы со своими атрибутами её перекроют
+        if (s.indexOf("stroke=") === -1 && s.indexOf("fill=") === -1) {
+            s = s.replace(/<svg([^>]*)>/,
+                '<svg$1><g stroke="#26251f" stroke-width="2" fill="none">')
+                .replace("</svg>", "</g></svg>");
+        }
+        return s;
+    }
+
     TextMetrics {
         id: msg
         text: root.messageText
@@ -233,7 +249,7 @@ Item {
                                 Image {
                                     id: svgImage
                                     anchors.centerIn: parent
-                                    source: "data:image/svg+xml;utf8," + encodeURIComponent(segRoot.seg.content)
+                                    source: "data:image/svg+xml;utf8," + encodeURIComponent(sanitizeSvg(segRoot.seg.content))
                                     sourceSize.width: Math.min(parent.width - 20, 600)
                                     fillMode: Image.PreserveAspectFit
 
