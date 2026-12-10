@@ -491,8 +491,9 @@ ApplicationWindow {
                                 isUser: model.role === "user"
                                 messageText: model.text
                                 reasoningText: model.reasoning
-                                streaming: model.streaming
-                                imageSource: model.image || "" 
+                                imageSource: model.role === "user"
+                                    ? "file:///C:/Users/admin/AppData/Roaming/SilverBrain/thumbs/t1796900395237.png"
+                                    : (model.image || "")
                             }
                         }
                         Component {
@@ -570,12 +571,6 @@ ApplicationWindow {
                             var fileProp = (typeof selectedFile !== 'undefined') ? selectedFile : file;
                             var path = getLocalPath(fileProp);
 
-                                    // Предупреждение если модель на GPU
-      //                      if (silverBrain.nGpuLayers > 0 && silverBrain.modelLoaded) {
-      //                          console.log("Warning: Image tasks work better with n_gpu_layers=0")
-      //                          statusLabel.text = "⚠ Consider setting GPU layers to 0 for images"
-      //                          statusLabel.color = "#e67e22"
-      //                      }
                             silverBrain.imagePath = path
                             console.log("Load image from:", path)
                         } 
@@ -622,13 +617,24 @@ ApplicationWindow {
     
 
     function sendMessage() {
+        console.log("### sendMessage v2")
         var message = inputField.text
-        if (message.trim() === "")
+        var hasImage = silverBrain.imagePath !== ""
+        if (message.trim() === "" && !hasImage)
             return
 
         chatModel.addMessage("user", message)
-        if (imagePath !== "")
-            chatModel.setLastImage(chatModel.makeThumbnail(silverBrain.imagePath))
+        if (silverBrain.imagePath !== "") {
+            var thumb = chatModel.makeThumbnail(silverBrain.imagePath)
+            console.log("### src:", silverBrain.imagePath, "| thumb:", thumb)
+            if (thumb !== "")
+                chatModel.setLastImage(thumb)
+        } else {
+            console.log("### imagePath is EMPTY at send time")
+        }
+ //       if (hasImage)
+ //           chatModel.setLastImage(chatModel.makeThumbnail(silverBrain.imagePath))
+
         // Пустой ответ ассистента: в него будет стримиться текст по токенам
         chatModel.addMessage("assistant", "")
         chatModel.markStreaming()
@@ -636,7 +642,6 @@ ApplicationWindow {
         silverBrain.generateAsync(message)
 
         // Сброс: картинка одноразовая, к следующему сообщению прилипать не должна
-        imagePath = ""
         silverBrain.imagePath = ""
     }
 

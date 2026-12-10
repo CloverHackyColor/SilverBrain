@@ -13,6 +13,9 @@ Item {
     property bool reasoningExpanded: true
     property bool streaming: false
     property string imageSource: "" 
+    onImageSourceChanged: console.log("### imgSrc ->", imageSource)
+    onMessageTextChanged: if (!root.isUser) console.log("### assistant text:", messageText)
+
 
     implicitHeight: bubble.implicitHeight
 
@@ -40,7 +43,7 @@ Item {
             svgCode = svgCode.trim();
             
             // Проверяем, что это действительно валидный SVG
-            if (svgCode.toLowerCase().indexOf("<svg") !== -1) {
+            if (svgCode.toLowerCase().indexOf("<svg") !== -1 && svgCode.toLowerCase().indexOf("</svg>") !== -1) {
                 segments.push({ type: "svg", content: svgCode });
             } else {
                 segments.push({ type: "text", content: match[1] || svgCode });  // не терять блок
@@ -116,16 +119,20 @@ Item {
 
             // Превью изображения, приложенного пользователем
             Image {
+                id: thumbImg
                 visible: root.isUser && root.imageSource.length > 0
                 source: root.imageSource
                 asynchronous: true
                 fillMode: Image.PreserveAspectFit
 
                 height: 96
-                width: sourceSize.height > 0
-                    ? Math.round(96 * sourceSize.width / sourceSize.height)
-                    : 128
-                sourceSize.height: 96   // декодировать в память тоже только 96 px
+                
+                // paintedWidth — реальная ширина отрисованной области после загрузки
+                width: thumbImg.paintedWidth > 0 ? thumbImg.implicitWidth : 128
+
+                onStatusChanged: if (status === Image.Ready || status === Image.Error)
+                    console.log("### THUMB:", status === Image.Ready ? "ready" : "error",
+                                "w:", width)
 
                 Rectangle {
                     anchors.fill: parent
@@ -140,7 +147,7 @@ Item {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: Qt.openUrlExternally(root.imageSource)
                 }
-            }            
+            }
 
             // Сворачиваемый заголовок reasoning
             Item {
@@ -278,7 +285,9 @@ Item {
                                 Image {
                                     id: svgImage
                                     anchors.centerIn: parent
-                                    source: "data:image/svg+xml;utf8," + encodeURIComponent(sanitizeSvg(segRoot.seg.content))
+                                    source: segRoot.seg.type === "svg"
+                                        ? "data:image/svg+xml;utf8," + encodeURIComponent(sanitizeSvg(segRoot.seg.content))
+                                        : ""   // текстовым сегментам нечего грузить
                                     sourceSize.width: Math.min(parent.width - 20, 600)
                                     fillMode: Image.PreserveAspectFit
 

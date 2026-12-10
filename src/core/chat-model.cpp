@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QImageReader>
 #include <QStandardPaths>
+#include <QDebug>
 
 
 ChatModel::ChatModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -28,6 +29,7 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const {
     return msg.streaming;
   case ImageRole:
     // QML-Image ждёт URL, а не голый путь
+    qDebug() << "[ImageRole] row" << index.row() << "->" << msg.imagePath;
     return msg.imagePath.isEmpty() ? QVariant() : QUrl::fromLocalFile(msg.imagePath);
   default:
     break;
@@ -57,23 +59,41 @@ void ChatModel::setLastImage(const QString &thumbPath) {
 }
 
 QString ChatModel::makeThumbnail(const QString &srcPath) {
+  qDebug() << "[thumb] exists:" << QFile::exists(srcPath) << srcPath;
   QImageReader reader(srcPath);
   reader.setAutoTransform(true); // уважать EXIF-поворот с фотографий
   QImage img = reader.read();
-  if (img.isNull())
+  if (img.isNull()) {
+    qWarning() << "Cannot read image for thumbnail:" << srcPath
+    << reader.errorString();
     return {};
-
+  }
+  qDebug() << "[thumb] image read successfully:" << srcPath;
   QImage thumb = img.height() > 96
       ? img.scaledToHeight(96, Qt::SmoothTransformation)
       : img; // маленькую не растягиваем
 
-  QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-           + "/thumbs");
-  dir.mkpath(".");
+  const QString appDataPath =
+    QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  if (appDataPath.isEmpty()) {
+    qWarning() << "AppDataLocation is empty";
+    return {};
+  }
 
+  const QString thumbsPath = QDir(appDataPath).filePath(QStringLiteral("thumbs"));
+  if (!QDir().mkpath(thumbsPath)) {
+    qWarning() << "Cannot create thumbnails directory:" << thumbsPath;
+    return {};
+  }
+
+  QDir dir(thumbsPath);
   const QString out = dir.filePath(
-      QStringLiteral("t%1.png").arg(QDateTime::currentMSecsSinceEpoch()));
-  thumb.save(out, "PNG");
+    QStringLiteral("t%1.png").arg(QDateTime::currentMSecsSinceEpoch()));
+
+  if (!thumb.save(out, "PNG")) {
+    qWarning() << "Cannot save thumbnail:" << out;
+    return {};
+  }
   return out;
 }
 
