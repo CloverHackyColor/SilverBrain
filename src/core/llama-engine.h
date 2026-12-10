@@ -101,8 +101,9 @@ private:
                      int32_t nCtx, llama_pos &nextPos, int32_t &nPromptTokens,
                      double &promptSec,
                      const std::chrono::steady_clock::time_point &promptStart,
-                     mtmd_bitmap *&bmp);
-
+                     mtmd_bitmap *&bmp,
+                     llama_tokens *prompt_tokens = nullptr,
+                     llama_token *id_last = nullptr);
   bool
   processTextPrompt(const std::string &userText, int32_t nCtx,
                     llama_pos &nextPos, int32_t &nPromptTokens,

@@ -1070,7 +1070,9 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
         // Делаем до токенизации — быстрое (~десятки мс) и путь ещё точно жив
         //emit imageReceived(imagePath);  
         promptOk = processImagePrompt(imagePath, userText, nCtx, nextPos,
-                                      nPromptTokens, promptSec, promptStart, bmp);
+                                      nPromptTokens, promptSec, promptStart, bmp,
+                                      spec ? &prompt_tokens : nullptr,
+                                      spec ? &id_last : nullptr);
     } else {
         promptOk = processTextPrompt(userText, nCtx, nextPos, nPromptTokens,
                                      promptSec, promptStart,
@@ -1087,22 +1089,20 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     channelHold.clear();
     int nGen = 0;
     bool finish_requested = false; // Вынесли объявление выше, чтобы использовать в обеих ветках
-
-    if (spec) {
+    if (spec && prompt_tokens.empty()) {
+        qDebug() << "[SilverBrain] Speculation skipped: no token array for image prompt";
+    }
+    if (spec && !prompt_tokens.empty()) {
         // --- ВЕТКА SPECULATIVE DECODING ---
         qDebug() << "[SilverBrain] Using speculative decoding, mode ="
                  << (m_activeMode == SpecMode::Mtp ? "MTP" : "ngram-simple");
 
-        if (prompt_tokens.empty()) {
-            emit generationError(
-                QStringLiteral("Failed to prepare prompt for speculative decoding"));
-            return;
-        }
-
         common_speculative_begin(spec, seq_id, prompt_tokens);
 
         llama_tokens draft;
-        int n_past = static_cast<int>(prompt_tokens.size());
+        int n_past = hasImage
+            ? static_cast<int>(usedTokens(context)) - 1   // позиция последнего текстового токена
+            : static_cast<int>(prompt_tokens.size());
         
         while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested) {
             const int32_t rsBudget = llama_n_rs_seq(context) - 2;
@@ -1432,7 +1432,9 @@ bool LlamaWorker::processImagePrompt(
     const QString &imagePath, const std::string &userText, int32_t nCtx,
     llama_pos &nextPos, int32_t &nPromptTokens, double &promptSec,
     const std::chrono::steady_clock::time_point &promptStart,
-    mtmd_bitmap *&bmp) {
+    mtmd_bitmap *&bmp,
+    llama_tokens *prompt_tokens,   
+    llama_token *id_last) {
   if (!mctx) {
     emit generationError(QStringLiteral("mmproj is not loaded"));
     return false;
@@ -1465,11 +1467,9 @@ bool LlamaWorker::processImagePrompt(
     return false;
   }
 
-    // ОТКЛЮЧАЕМ GPU для vision encoder, если основная модель на GPU
-    // Это предотвращает конфликт бэкендов на Polaris
-    mtmd_context_params mparams = mtmd_context_params_default();
-    mparams.use_gpu = m_gpuEnabled;  
-    mparams.media_marker = mtmd_default_marker();
+  mtmd_context_params mparams = mtmd_context_params_default();
+  mparams.use_gpu = m_gpuEnabled;  
+  mparams.media_marker = mtmd_default_marker();
 
   history.back().second += " " + std::string(mtmd_get_marker(mctx));
   const std::string formatted = buildPrompt();
@@ -1502,6 +1502,23 @@ bool LlamaWorker::processImagePrompt(
     emit generationError(QStringLiteral("mtmd_tokenize failed"));
     return false;
   }
+  if (prompt_tokens) {
+    prompt_tokens->clear();
+    for (size_t i = 0; i < mtmd_input_chunks_size(chunks); ++i) {
+      const mtmd_input_chunk *chunk = mtmd_input_chunks_get(chunks, i);
+      if (mtmd_input_chunk_get_type(chunk) != MTMD_INPUT_CHUNK_TYPE_TEXT)
+        continue; // image-чанк: реальные token id отсутствуют
+      size_t n_tok = 0;
+      const llama_token *toks =
+          mtmd_input_chunk_get_tokens_text(chunk, &n_tok);
+      if (toks && n_tok)
+        prompt_tokens->insert(prompt_tokens->end(), toks, toks + n_tok);
+    }
+    if (id_last && !prompt_tokens->empty())
+      *id_last = prompt_tokens->back(); // последний токен заголовка assistant
+      prompt_tokens->pop_back(); 
+  }
+
 
   mtmd_bitmap_free(bmp);
   bmp = nullptr; // данные уже скопированы в чанки
@@ -1678,12 +1695,6 @@ bool LlamaWorker::processTextPrompt(
                     false);
             }
 
-            // Сначала target.
-            // fprintf(stderr,
-            //     "\n[DEBUG-BATCH] mode=%s n_tokens=%d nTok=%d\n",
-            //     m_activeMode == SpecMode::Off ? "Off": (m_activeMode == SpecMode::Mtp)? "MTP" : "ngram-simple",
-            //     batch_prompt.size(),
-            //     nTok);
             if (llama_process(
                     context,
                     LLAMA_PROCESS_TYPE_DECODE,
