@@ -628,23 +628,18 @@ ApplicationWindow {
 
         chatModel.addMessage("user", message)
         if (imagePath !== "")
-            chatModel.setLastImage(chatModel.makeThumbnail(imagePath))
+            chatModel.setLastImage(chatModel.makeThumbnail(silverBrain.imagePath))
         // Пустой ответ ассистента: в него будет стримиться текст по токенам
         chatModel.addMessage("assistant", "")
         chatModel.markStreaming()
         inputField.text = ""
         silverBrain.generateAsync(message)
+
+        // Сброс: картинка одноразовая, к следующему сообщению прилипать не должна
+        imagePath = ""
+        silverBrain.imagePath = ""
     }
-/*
-    function localPath(url) {
-        var path = decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
-        if (Qt.platform.os === "windows" &&
-                path.length >= 3 && path[0] === "/" && path[2] === ":") {
-            path = path.substring(1)
-        }
-        return path
-    }
-*/
+
     Connections {
         target: silverBrain
         function onLoadProgressChanged() {

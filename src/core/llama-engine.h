@@ -85,7 +85,7 @@ signals:
   void specModeActiveChanged(int mode); // фактически активный режим после применения
   void specRequestedChanged(int mode);  // выбранный режим (в т.ч. авто-выбор при загрузке)
   void toolCallRequested(const QString &name, const QString &argumentsJson);
-  void imageReceived(const QString &originalPath);
+  //void imageReceived(const QString &originalPath);
 
 private:
   bool ensureLoaded();

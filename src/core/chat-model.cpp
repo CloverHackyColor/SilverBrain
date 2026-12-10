@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QDateTime>
 #include <QImageReader>
+#include <QStandardPaths>
+
 
 ChatModel::ChatModel(QObject *parent) : QAbstractListModel(parent) {}
 
