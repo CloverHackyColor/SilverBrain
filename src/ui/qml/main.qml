@@ -12,6 +12,7 @@ ApplicationWindow {
     property string selectedModelPath: ""
     property bool indexAfterEmbeddingLoad: false
 
+// ── File dialogs ──
     // Универсальная функция для получения локального пути из QML FileDialog
     // Работает в Qt 5.15, Qt 6, Windows, macOS, Linux
     function getLocalPath(fileProperty) {
@@ -26,595 +27,92 @@ ApplicationWindow {
         }
         return str;
     }
+	FileDialog {
+		id: saveDialog
+		fileMode: FileDialog.SaveFile
+		title: "Save history"
+		nameFilters: ["SilverBrain chat (*.json)"]
+		defaultSuffix: "json"
+		//currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+		folder: Qt.resolvedUrl(StandardPaths.writableLocation(StandardPaths.DocumentsLocation))
+		onAccepted: {
+			var f = (typeof currentFile !== 'undefined' && currentFile)
+					? currentFile : file
+			silverBrain.saveHistoryAs(f)
+			console.log("Saving history to:", f)
+		}
+	}
+	FileDialog {
+		id: loadDialog
+		fileMode: FileDialog.OpenFile
+		title: "Load history"
+		nameFilters: ["SilverBrain chat (*.json)"]
+		//currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+		folder: Qt.resolvedUrl(StandardPaths.writableLocation(StandardPaths.DocumentsLocation))
+		onAccepted: {
+			var f = (typeof currentFile !== 'undefined' && currentFile)
+					? currentFile : file
+			silverBrain.loadHistoryFrom(f)
+			console.log("Load history from:", f)
+		}
+	}
 
-    RowLayout {
-        anchors.fill: parent
-        anchors.margins: 10
-        spacing: 12
+	FolderDialog {
+		id: projectFolderDialog
+		title: "Choose project folder to index"
+		onAccepted: {
+			//silverBrain.projectPath = selectedFolder.toLocalFile()
+			silverBrain.projectPath = getLocalPath(folder)
+			silverBrain.buildIndex()
+		}
+	}
 
-        // ================= Панель настроек =================
-        ColumnLayout {
-            Layout.minimumWidth: 200
-            Layout.maximumWidth: 200
-            Layout.fillHeight: true
-            Layout.fillWidth: false
-            spacing: 10
+	FileDialog {
+		id: embeddingModelDialog
+		title: "Choose embedding model"
+		nameFilters: ["GGUF model (*.gguf)"]
+		onAccepted: {
+			var fileProp = (typeof selectedFile !== 'undefined') ? selectedFile : file
+			var path = getLocalPath(fileProp)
+			indexAfterEmbeddingLoad = true
+			statusLabel.text = "Embedding model loading..."
+			silverBrain.loadEmbeddingModel(path)
+		}
+	}
+	FileDialog {
+		id: modelFileDialog
+		title: "Choose model file"
+		nameFilters: ["GGUF model (*.gguf)"]
+		//selectedNameFilterExtensions: ["*.gguf"]
+		onAccepted: {
+			// currentFile — локальный URL выбранного файла
 
+			// Используем selectedFile (Qt6) или file (Qt5.15) через нашу функцию
+			var fileProp = (typeof selectedFile !== 'undefined') ? selectedFile : file;
+			var path = getLocalPath(fileProp);
+			
+			selectedModelPath = path;
+			// Берем только имя файла для отображения в поле
+			var fileName = path.substring(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+			modelPathField.text = fileName;   
+			console.log("Model loading: ", selectedModelPath)
+			silverBrain.loadModel(path)  // mmproj будет по-умолчанию ""
+		}                                    
+	}	
+	FileDialog {
+		id: attachDialog
+		title: "Attach image"
+		nameFilters: ["Images (*.png *.jpg *.jpeg *.webp)"]
+		onAccepted: {
+			var fileProp = (typeof selectedFile !== 'undefined') ? selectedFile : file;
+			var path = getLocalPath(fileProp);
 
-            Label { text: "Settings"; font.bold: true; color: "#26251f" }
+			silverBrain.imagePath = path
+			console.log("Load image from:", path)
+		} 
+	}
 
-            Button {
-                id: stopButton
-                text: "Stop"
-                Layout.fillWidth: true
-                enabled: silverBrain.busy
-                onClicked: silverBrain.stopGeneration()
-                background: Rectangle {
-                    radius: 6
-                    color: parent.enabled ? (parent.hovered ? "#d94343" : "#c62828")
-                                          : "#f0eeea"
-                }
-                contentItem: Text {
-                    text: parent.text
-                    color: parent.enabled ? "#ffffff" : "#a09d94"
-                    horizontalAlignment: Text.AlignHCenter
-                }
-            }
-
-            Label { text: "Speculation"; color: "#26251f" }
-            ComboBox {
-                id: specModeBox
-                Layout.fillWidth: true
-                enabled: !silverBrain.busy && !silverBrain.loading
-                model: ["Off", "MTP", "N-gram Simple", "N-gram Map", "N-gram Cache"]
-                currentIndex: silverBrain.speculationMode
-                onActivated: (index) => silverBrain.speculationMode = index
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: silverBrain.speculationMode === 1 && !silverBrain.mtpAvailable
-                text: "This model has no MTP — N-gram still works"
-                color: "#8a6d3b"
-                font.pixelSize: 11
-                wrapMode: Text.WordWrap
-            }
-
-            Label { text: "Context size"; color: "#26251f" }
-            SpinBox {
-                id: ctxSpin
-                Layout.fillWidth: true
-                from: 10                  // 2^10 = 1024
-                to: 17                    // 2^17 = 131072
-                stepSize: 1
-                editable: true
-                value: Math.round(Math.log2(silverBrain.contextSize))
-                onValueModified: silverBrain.contextSize = Math.pow(2, value)
-
-                validator: RegularExpressionValidator { regularExpression: /\d{3,6}/ }
-
-                // На экране — сам размер, внутри — экспонента
-                textFromValue: function(value, locale) {
-                    return (Math.pow(2, value)).toLocaleString(Qt.locale(), "f", 0)
-                }
-                valueFromText: function(text, locale) {
-                    var n = Number.fromLocaleString(Qt.locale(), text.replace(/\s/g, ""))
-                    if (isNaN(n)) return value
-                    return Math.min(to, Math.max(from, Math.round(Math.log2(n))))
-                }
-            }
-            Button {
-                id: reloadModelBtn
-                Layout.fillWidth: true
-                text: silverBrain.loading ? "Reloading..." : "Reload model\n after ctx change"
-                enabled: !silverBrain.busy && !silverBrain.loading && selectedModelPath !== ""
-
-                onClicked: {
-                    statusLabel.text = "Reloading model..."
-                    silverBrain.reloadModel()
-                }
-
-                background: Rectangle {
-                    radius: 6
-                    color: parent.enabled ? (parent.hovered ? "#d8d4cc" : "#e7e4de") : "#f0eeea"
-                }
-                contentItem: Text {
-                    text: parent.text
-                    color: parent.enabled ? "#26251f" : "#a09d94"
-                    horizontalAlignment: Text.AlignHCenter
-                }
-            }
-
-            FileDialog {
-                id: saveDialog
-                fileMode: FileDialog.SaveFile
-                title: "Save history"
-                nameFilters: ["SilverBrain chat (*.json)"]
-                defaultSuffix: "json"
-                //currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
-                folder: Qt.resolvedUrl(StandardPaths.writableLocation(StandardPaths.DocumentsLocation))
-                onAccepted: {
-                    var f = (typeof currentFile !== 'undefined' && currentFile)
-                            ? currentFile : file
-                    silverBrain.saveHistoryAs(f)
-                    console.log("Saving history to:", f)
-                }
-            }
-            FileDialog {
-                id: loadDialog
-                fileMode: FileDialog.OpenFile
-                title: "Load history"
-                nameFilters: ["SilverBrain chat (*.json)"]
-                //currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
-                folder: Qt.resolvedUrl(StandardPaths.writableLocation(StandardPaths.DocumentsLocation))
-                onAccepted: {
-                    var f = (typeof currentFile !== 'undefined' && currentFile)
-                            ? currentFile : file
-                    silverBrain.loadHistoryFrom(f)
-                    console.log("Load history from:", f)
-                }
-            }
-
-            FolderDialog {
-                id: projectFolderDialog
-                title: "Choose project folder to index"
-                onAccepted: {
-                    //silverBrain.projectPath = selectedFolder.toLocalFile()
-                    silverBrain.projectPath = getLocalPath(folder)
-                    silverBrain.buildIndex()
-                }
-            }
-
-            FileDialog {
-                id: embeddingModelDialog
-                title: "Choose embedding model"
-                nameFilters: ["GGUF model (*.gguf)"]
-                onAccepted: {
-                    var fileProp = (typeof selectedFile !== 'undefined') ? selectedFile : file
-                    var path = getLocalPath(fileProp)
-                    indexAfterEmbeddingLoad = true
-                    statusLabel.text = "Embedding model loading..."
-                    silverBrain.loadEmbeddingModel(path)
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Button {
-                    text: "Save ctx"
-                    enabled: !silverBrain.busy
-                    onClicked: saveDialog.open()
-                }
-                Button {
-                    text: "Load ctx"
-                    enabled: !silverBrain.busy && !silverBrain.loading
-                    onClicked: loadDialog.open()
-                }
-            }
-
-            Button {
-                text: silverBrain.isIndexing ? "Indexing project..." : "Index project"
-                Layout.fillWidth: true
-                enabled: !silverBrain.busy && !silverBrain.loading &&
-                         !silverBrain.isIndexing
-                onClicked: {
-                    if (embeddingEngine.loaded)
-                        projectFolderDialog.open()
-                    else
-                        embeddingModelDialog.open()
-                }
-            }                        
-            Button {
-                id: clearIndexBtn
-                property bool armed: false
-                text: armed ? "Confirm clear?" : "Clear index"
-                Layout.fillWidth: true
-                enabled: silverBrain.indexReady || silverBrain.projectPath !== ""
-                onClicked: {
-                    if (armed) {
-                        silverBrain.deleteIndex()
-                        armed = false
-                    } else {
-                        armed = true
-                        armTimer.restart()
-                    }
-                }
-                Timer {
-                    id: armTimer
-                    interval: 3000
-                    onTriggered: clearIndexBtn.armed = false
-                }
-            }
-
-            Label {
-                Layout.fillWidth: true
-                visible: silverBrain.isIndexing || silverBrain.projectPath !== ""
-                text: silverBrain.indexingStatus.startsWith("Error:")
-                      ? silverBrain.indexingStatus
-                      : silverBrain.indexReady && !silverBrain.isIndexing
-                        ? "Project index ready"
-                        : silverBrain.indexingStatus
-                color: "#6b7280"
-                elide: Text.ElideMiddle
-            }
-            ProgressBar {
-                Layout.fillWidth: true
-                visible: silverBrain.isIndexing
-                from: 0
-                to: 1
-                value: silverBrain.indexProgress
-            }
-
-            Label { text: "Temperature: " + silverBrain.temperature.toFixed(2); color: "#26251f" }
-            Slider {
-                Layout.fillWidth: true
-                from: 0; to: 2; stepSize: 0.05
-                value: silverBrain.temperature
-                onMoved: silverBrain.temperature = value
-            }
-
-            Label { text: "Repeat penalty: " + silverBrain.repeatPenalty.toFixed(2); color: "#26251f" }
-            Slider {
-                Layout.fillWidth: true
-                from: 1; to: 2; stepSize: 0.05
-                value: silverBrain.repeatPenalty
-                onMoved: silverBrain.repeatPenalty = value
-            }
-
-            Label { text: "Presence: " + silverBrain.presencePenalty.toFixed(2); color: "#26251f" }
-            Slider {
-                Layout.fillWidth: true
-                from: 0; to: 2; stepSize: 0.05
-                value: silverBrain.presencePenalty
-                onMoved: silverBrain.presencePenalty = value
-            }
-
-            Label { text: "Frequency: " + silverBrain.frequencyPenalty.toFixed(2); color: "#26251f" }
-            Slider {
-                Layout.fillWidth: true
-                from: 0; to: 2; stepSize: 0.05
-                value: silverBrain.frequencyPenalty
-                onMoved: silverBrain.frequencyPenalty = value
-            }
-            Label { 
-                text: "GPU layers: " + silverBrain.nGpuLayers + 
-                    (silverBrain.nGpuLayers === 0 ? " (CPU only)" : 
-                    silverBrain.nGpuLayers >= 99 ? " (all GPU)" : ""); 
-                color: "#26251f" 
-            }
-            Slider {
-                id: gpuLayersSlider
-                Layout.fillWidth: true
-                from: 0
-                to: 99
-                stepSize: 1
-                value: silverBrain.nGpuLayers
-                
-                // Визуальная индикация
-                background: Rectangle {
-                    implicitHeight: 4
-                    color: "#d9d6cf"
-                    radius: 2
-                    Rectangle {
-                        width: parent.width * (parent.parent.visualPosition)
-                        height: parent.height
-                        color: silverBrain.nGpuLayers === 0 ? "#e67e22" : 
-                            silverBrain.nGpuLayers >= 99 ? "#27ae60" : "#2f6feb"
-                        radius: 2
-                    }
-                }
-                handle: Rectangle {
-                    implicitWidth: 16
-                    implicitHeight: 16
-                    radius: 8
-                    color: parent.pressed ? "#2564d0" : "#2f6feb"
-                    x: parent.leftPadding + parent.visualPosition * (parent.width - width)
-                    y: parent.topPadding + parent.height / 2 - height / 2
-                }
-                    // Отправляем сигнал только после паузы 500 мс
-                onMoved: {
-                    gpuDebounceTimer.restart()
-                }
-            }
-            // Таймер для debounce
-            Timer {
-                id: gpuDebounceTimer
-                interval: 500  // 500 мс пауза
-                repeat: false
-                onTriggered: {
-                    if (gpuLayersSlider.value !== silverBrain.nGpuLayers) {
-                        silverBrain.nGpuLayers = gpuLayersSlider.value
-                        console.log("GPU layers changed to:", gpuLayersSlider.value)
-                    }
-                }
-            }
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                font.pixelSize: 11
-                color: "#6b7280"
-                text: {
-                    if (silverBrain.nGpuLayers === 0)
-                        return "⚠ CPU mode: stable for multimodal, slower (~3-7 t/s)"
-                    else if (silverBrain.nGpuLayers >= 99)
-                        return "✓ Full GPU: fastest for text (~30-60 t/s), may crash with images"
-                    else
-                        return "⚖ Partial GPU: " + silverBrain.nGpuLayers + " layers on GPU, rest on CPU"
-                }
-            }
-
-            Item { Layout.fillHeight: true }   // распорка прижимает всё вверх
-        }
-
-        // Разделитель
-        Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: "#d9d6cf" }
-
-        // ================= Существующий интерфейс =================
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: 8
-
-            RowLayout {
-                    Layout.fillWidth: true
-
-                    TextField {
-                        id: modelPathField
-                        Layout.fillWidth: true
-                        placeholderTextColor: "#a09d94"
-                        color: "#26251f"
-                        background: Rectangle {
-                            radius: 6
-                            color: "#ffffff"
-                            border.color: "#d9d6cf"
-                        }
-                        placeholderText: "Name of GGUF-model..."
-                    }
-                    FileDialog {
-                        id: modelFileDialog
-                        title: "Choose model file"
-                        nameFilters: ["GGUF model (*.gguf)"]
-                        //selectedNameFilterExtensions: ["*.gguf"]
-                        onAccepted: {
-                            // currentFile — локальный URL выбранного файла
-
-                            // Используем selectedFile (Qt6) или file (Qt5.15) через нашу функцию
-                            var fileProp = (typeof selectedFile !== 'undefined') ? selectedFile : file;
-                            var path = getLocalPath(fileProp);
-                            
-                            selectedModelPath = path;
-                            // Берем только имя файла для отображения в поле
-                            var fileName = path.substring(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
-                            modelPathField.text = fileName;   
-                            console.log("Model loading: ", selectedModelPath)
-                            silverBrain.loadModel(path)  // mmproj будет по-умолчанию ""
-                        }                                    
-                    }
-                    Button {
-                        text: "Load model"
-                        background: Rectangle { radius: 6; color: "#e7e4de" }
-                        onClicked: {
-                            if (silverBrain.busy || silverBrain.loading) {
-                                console.log("Engine busy or loading")
-                                return
-                            }
-                            modelFileDialog.open()
-                        }
-                        enabled: !silverBrain.busy && !silverBrain.loading
-                    }
-
-                    Label { 
-                        id: statusLabel; 
-                        color: statusLabel.text.startsWith("Error")   ? "#c62828"
-                                : statusLabel.text.startsWith("Loading...") ? "#2f6feb"
-                                : "#2e7d32"
-                    }
-                }
-
-                ProgressBar {
-                    id: loadBar
-                    visible: silverBrain.loading
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 4
-                    from: 0
-                    to: 1
-                    value: silverBrain.loadProgress
-                    indeterminate: silverBrain.embeddingLoading
-                    background: null                    // убираем подложку и её отступы
-                    contentItem: Item {
-                        Rectangle {
-                            width: loadBar.visualPosition * parent.width
-                            height: parent.height
-                            radius: 2
-                            color: "#2f6feb"
-                        }
-                    }
-                }
-                ProgressBar {
-                    id: promptBar
-                    visible: false
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 4
-                    from: 0
-                    to: 100
-                    background: null
-                    contentItem: Item {
-                        Rectangle {
-                            width: promptBar.visualPosition * parent.width
-                            height: parent.height
-                            radius: 2
-                            color: "#2e7d32"
-                        }
-                    }
-                }
-                Label {
-                    id: generationStats
-                    // Показываем только когда модель занята генерацией (но не загрузкой)
-                    visible: silverBrain.busy && !silverBrain.loading 
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
-                    font.pixelSize: 12
-                    font.italic: true
-                    color: "#2f6feb" // Синий цвет активности
-                    
-                    // Внутренние свойства для хранения последних значений
-                    property int currentTokens: 0
-                    property int currentFree: 0
-                    property string currentSpeed: "0.0"
-                    property string currentStatus: "💭 Thinking..." 
-                    
-                    // Формируем живую строку
-                    text: "💭 Thinking... Generated: " + currentTokens + 
-                        " tok. | Free: " + currentFree + 
-                        " | Speed: " + currentSpeed + " t/s"
-                }
-
-
-                ListView {
-                    id: chatList
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    anchors.margins: 16
-                    model: chatModel  
-                    clip: true
-                    spacing: 8
-                    
-
-                    delegate: Loader {
-                        required property var model
-                        width: chatList.width - 32
-                        sourceComponent: model.role === "stats" ? statsRow : bubble
-                        Component {
-                            id: bubble
-                            ChatBubble {
-                                width: parent.width
-                                visible: model.role !== "stats"
-                                isUser: model.role === "user"
-                                messageText: model.text
-                                reasoningText: model.reasoning
-                                imageSource: model.image || ""
-                            }
-                        }
-                        Component {
-                            id: stats
-                            Label {
-                                visible: model.role === "stats"
-                                width: parent.width
-                                text: model.text
-                                horizontalAlignment: Text.AlignHCenter
-                                font.pixelSize: 11; font.italic: true; color: "#6b7280"
-                                wrapMode: Text.WrapAnywhere
-                            }                            
-                        }
-                        Component {
-                            id: statsRow
-                            Rectangle {
-                                width: parent.width
-                                height: statsLabel.implicitHeight + 16
-                                color: "transparent" // Или "#f3f4f6" для легкой подложки
-                                
-                                Label {
-                                    id: statsLabel
-                                    anchors.top: parent.top
-                                    anchors.topMargin: 8
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: parent.width - 32
-                                    horizontalAlignment: Text.AlignHCenter
-                                    font.pixelSize: 11
-                                    font.italic: true       // Курсив отличает от текста модели
-                                    color: "#6b7280"        // Нейтральный серый цвет
-                                    text: model.text
-                                    wrapMode: Text.WrapAnywhere
-                                }
-                            }
-                        }
-                    }
-
-                    // Автопрокрутка вниз при новых токенах
-                    onCountChanged: positionViewAtEnd()
-
-                    ScrollIndicator.vertical: ScrollIndicator {}
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-
-                    TextArea {
-                        id: inputField
-                        wrapMode: TextArea.Wrap
-                        Layout.fillWidth: true
-                        Layout.maximumHeight: 160  
-                        placeholderTextColor: "#a09d94"
-                        color: "#26251f"
-                        background: Rectangle {
-                            radius: 6
-                            color: "#ffffff"
-                            border.color: "#d9d6cf"
-                        }
-                        enabled: !silverBrain.busy && !silverBrain.loading
-                        placeholderText: "Type your message..."
-                          // Отправка — Cmd+Enter / Ctrl+Enter или кнопкой
-                        Keys.onPressed: (event) => {
-                            if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) &&
-                                (event.modifiers & (Qt.MetaModifier | Qt.ControlModifier))) {
-                                sendMessage()
-                                event.accepted = true
-                            }
-                        }                      
-                    }
-                    FileDialog {
-                        id: attachDialog
-                        title: "Attach image"
-                        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp)"]
-                        onAccepted: {
-                            var fileProp = (typeof selectedFile !== 'undefined') ? selectedFile : file;
-                            var path = getLocalPath(fileProp);
-
-                            silverBrain.imagePath = path
-                            console.log("Load image from:", path)
-                        } 
-                    }
-                    Button {
-                        text: "📎"
-                        enabled: !silverBrain.busy && !silverBrain.loading
-                        onClicked: attachDialog.open()
-                    }
-                    Label {
-                        text: {
-                            if (!silverBrain.imagePath || silverBrain.imagePath === "") return ""
-                            var parts = silverBrain.imagePath.split("/")
-                            return "🖼 " + parts[parts.length - 1]
-                        }
-                        visible: text !== ""
-                        color: "#2f6feb"
-                        MouseArea { anchors.fill: parent; onClicked: silverBrain.imagePath = "" }
-                    }     
-                    Button {
-                        text: "Send"
-                        background: Rectangle {
-                            radius: 6
-                            color: parent.pressed ? "#2564d0"
-                                    : parent.hovered ? "#3b7bf1" : "#2f6feb"
-                            }
-                        contentItem: Text { text: parent.text; color: "#ffffff"
-                                horizontalAlignment: Text.AlignHCenter }
-                        enabled: !silverBrain.busy && !silverBrain.loading
-                        onClicked: sendMessage()
-                    }
-                    Button {
-                        text: "Clear"
-                        background: Rectangle { radius: 6; color: "#e7e4de" }
-                        enabled: !silverBrain.busy && !silverBrain.loading
-                        onClicked: {
-                            chatModel.clear()
-                            silverBrain.clearHistory()
-                        }
-                    }
-                }
-            }
-        }
-    
-
-    function sendMessage() {
+	  function sendMessage() {
         console.log("### sendMessage v2")
         var message = inputField.text
         var hasImage = silverBrain.imagePath !== ""
@@ -630,8 +128,6 @@ ApplicationWindow {
         } else {
             console.log("### imagePath is EMPTY at send time")
         }
- //       if (hasImage)
- //           chatModel.setLastImage(chatModel.makeThumbnail(silverBrain.imagePath))
 
         // Пустой ответ ассистента: в него будет стримиться текст по токенам
         chatModel.addMessage("assistant", "")
@@ -642,6 +138,547 @@ ApplicationWindow {
         // Сброс: картинка одноразовая, к следующему сообщению прилипать не должна
         silverBrain.imagePath = ""
     }
+
+    RowLayout {
+			anchors.fill: parent
+			anchors.margins: 10
+			spacing: 12
+
+			// ================= Панель настроек =================
+			ColumnLayout {
+				Layout.minimumWidth: 200
+				Layout.maximumWidth: 200
+				Layout.fillHeight: true
+				Layout.fillWidth: false
+				spacing: 8
+
+			
+
+				// ── Группа 1: Модель ────────────────────────────────
+				GroupBox {
+					title: "Model prepare"
+					Layout.fillWidth: true
+					contentItem: ColumnLayout {
+						spacing: 6
+
+						Label { text: "Context size"; color: "#26251f" }
+						SpinBox {
+							id: ctxSpin
+							Layout.fillWidth: true
+							from: 10                  // 2^10 = 1024
+							to: 17                    // 2^17 = 131072
+							stepSize: 1
+							editable: true
+							value: Math.round(Math.log2(silverBrain.contextSize))
+							onValueModified: silverBrain.contextSize = Math.pow(2, value)
+
+							validator: RegularExpressionValidator { regularExpression: /\d{3,6}/ }
+
+							// На экране — сам размер, внутри — экспонента
+							textFromValue: function(value, locale) {
+								return (Math.pow(2, value)).toLocaleString(Qt.locale(), "f", 0)
+							}
+							valueFromText: function(text, locale) {
+								var n = Number.fromLocaleString(Qt.locale(), text.replace(/\s/g, ""))
+								if (isNaN(n)) return value
+								return Math.min(to, Math.max(from, Math.round(Math.log2(n))))
+							}
+						}
+
+						Label { 
+							text: "GPU layers: " + silverBrain.nGpuLayers + 
+								(silverBrain.nGpuLayers === 0 ? " (CPU only)" : 
+								silverBrain.nGpuLayers >= 99 ? " (all GPU)" : ""); 
+							color: "#26251f" 
+						}
+						Slider {
+							id: gpuLayersSlider
+							Layout.fillWidth: true
+							from: 0
+							to: 99
+							stepSize: 1
+							value: silverBrain.nGpuLayers
+							
+							// Визуальная индикация
+							background: Rectangle {
+								implicitHeight: 4
+								color: "#d9d6cf"
+								radius: 2
+								Rectangle {
+									width: parent.width * (parent.parent.visualPosition)
+									height: parent.height
+									color: silverBrain.nGpuLayers === 0 ? "#e67e22" : 
+										silverBrain.nGpuLayers >= 99 ? "#27ae60" : "#2f6feb"
+									radius: 2
+								}
+							}
+							handle: Rectangle {
+								implicitWidth: 16
+								implicitHeight: 16
+								radius: 8
+								color: parent.pressed ? "#2564d0" : "#2f6feb"
+								x: parent.leftPadding + parent.visualPosition * (parent.width - width)
+								y: parent.topPadding + parent.height / 2 - height / 2
+							}
+								// Отправляем сигнал только после паузы 500 мс
+							onMoved: {
+								gpuDebounceTimer.restart()
+							}
+						}
+						Label {
+							Layout.fillWidth: true
+							wrapMode: Text.WordWrap
+							font.pixelSize: 11
+							color: "#6b7280"
+							text: {
+								if (silverBrain.nGpuLayers === 0)
+									return "⚠ CPU mode: stable for multimodal, slower (~3-7 t/s)"
+								else if (silverBrain.nGpuLayers >= 99)
+									return "✓ Full GPU: fastest for text (~30-60 t/s), may crash with images"
+								else
+									return "⚖ Partial GPU: " + silverBrain.nGpuLayers + " layers on GPU, rest on CPU"
+							}
+						}
+						// Таймер для debounce
+						Timer {
+							id: gpuDebounceTimer
+							interval: 500  // 500 мс пауза
+							repeat: false
+							onTriggered: {
+								if (gpuLayersSlider.value !== silverBrain.nGpuLayers) {
+									silverBrain.nGpuLayers = gpuLayersSlider.value
+									console.log("GPU layers changed to:", gpuLayersSlider.value)
+								}
+							}
+						}
+						
+						Button {
+							id: reloadModelBtn
+							Layout.fillWidth: true
+							text: silverBrain.loading ? "Reloading..." : "Reload model\n after changes"
+							enabled: !silverBrain.busy && !silverBrain.loading && selectedModelPath !== ""
+
+							onClicked: {
+								statusLabel.text = "Reloading model..."
+								silverBrain.reloadModel()
+							}
+
+							background: Rectangle {
+								radius: 6
+								color: parent.enabled ? (parent.hovered ? "#d8d4cc" : "#e7e4de") : "#f0eeea"
+							}
+							contentItem: Text {
+								text: parent.text
+								color: parent.enabled ? "#26251f" : "#a09d94"
+								horizontalAlignment: Text.AlignHCenter
+							}
+						}
+
+					}
+				}
+				// ── Группа 2: RAG ───────────────────────────────────
+				GroupBox {
+					title: "RAG (indexing)"
+					Layout.fillWidth: true
+					contentItem: ColumnLayout {
+						spacing: 6
+
+						Button {
+							text: silverBrain.isIndexing ? "Indexing project..." : "Index project"
+							Layout.fillWidth: true
+							enabled: !silverBrain.busy && !silverBrain.loading &&
+									!silverBrain.isIndexing
+							onClicked: {
+								if (embeddingEngine.loaded)
+									projectFolderDialog.open()
+								else
+									embeddingModelDialog.open()
+							}
+						}  
+						Button {
+							id: clearIndexBtn
+							property bool armed: false
+							text: armed ? "Confirm clear?" : "Clear index"
+							Layout.fillWidth: true
+							enabled: silverBrain.indexReady || silverBrain.projectPath !== ""
+							onClicked: {
+								if (armed) {
+									silverBrain.deleteIndex()
+									armed = false
+								} else {
+									armed = true
+									armTimer.restart()
+								}
+							}
+							Timer {
+								id: armTimer
+								interval: 3000
+								onTriggered: clearIndexBtn.armed = false
+							}
+						}
+						Label {
+							Layout.fillWidth: true
+							visible: silverBrain.isIndexing || silverBrain.projectPath !== ""
+							text: silverBrain.indexingStatus.startsWith("Error:")
+									? silverBrain.indexingStatus
+									: silverBrain.indexReady && !silverBrain.isIndexing
+									? "Project index ready"
+									: silverBrain.indexingStatus
+							color: "#6b7280"
+							elide: Text.ElideMiddle
+						}
+						ProgressBar {
+							Layout.fillWidth: true
+							visible: silverBrain.isIndexing
+							from: 0
+							to: 1
+							value: silverBrain.indexProgress
+						}					
+					}
+				}	
+
+				// ── Группа 3: Генерация ─────────────────────────────
+				GroupBox {
+					title: "Generation"
+					Layout.fillWidth: true
+					contentItem: ColumnLayout {
+						spacing: 6
+						Label { text: "Speculation"; color: "#26251f" }
+						ComboBox {
+							id: specModeBox
+							Layout.fillWidth: true
+							enabled: !silverBrain.busy && !silverBrain.loading
+							model: ["Off", "MTP", "N-gram Simple", "N-gram Map", "N-gram Cache"]
+							currentIndex: silverBrain.speculationMode
+							onActivated: (index) => silverBrain.speculationMode = index
+						}
+						Label {
+							Layout.fillWidth: true
+							visible: silverBrain.speculationMode === 1 && !silverBrain.mtpAvailable
+							text: "This model has no MTP — N-gram still works"
+							color: "#8a6d3b"
+							font.pixelSize: 11
+							wrapMode: Text.WordWrap
+						}
+
+						Label { text: "Temperature: " + silverBrain.temperature.toFixed(2); color: "#26251f" }
+						Slider {
+							Layout.fillWidth: true
+							from: 0; to: 2; stepSize: 0.05
+							value: silverBrain.temperature
+							onMoved: silverBrain.temperature = value
+						}
+						Label { text: "Repeat penalty: " + silverBrain.repeatPenalty.toFixed(2); color: "#26251f" }
+						Slider {
+							Layout.fillWidth: true
+							from: 1; to: 2; stepSize: 0.05
+							value: silverBrain.repeatPenalty
+							onMoved: silverBrain.repeatPenalty = value
+						}
+
+						Label { text: "Presence: " + silverBrain.presencePenalty.toFixed(2); color: "#26251f" }
+						Slider {
+							Layout.fillWidth: true
+							from: 0; to: 2; stepSize: 0.05
+							value: silverBrain.presencePenalty
+							onMoved: silverBrain.presencePenalty = value
+						}
+
+						Label { text: "Frequency: " + silverBrain.frequencyPenalty.toFixed(2); color: "#26251f" }
+						Slider {
+							Layout.fillWidth: true
+							from: 0; to: 2; stepSize: 0.05
+							value: silverBrain.frequencyPenalty
+							onMoved: silverBrain.frequencyPenalty = value
+						}
+					}
+				}
+					
+				// ── Группа 4: История чата ──────────────────────────
+				GroupBox {
+					title: "Chat history"
+					Layout.fillWidth: true
+					contentItem: ColumnLayout {
+						spacing: 6
+
+						RowLayout {
+							Layout.fillWidth: true
+							Button {
+								Layout.fillWidth: true
+								text: "Save"
+								enabled: !silverBrain.busy
+								onClicked: saveDialog.open()
+							}
+							Button {
+								Layout.fillWidth: true
+								text: "Load"
+								enabled: !silverBrain.busy && !silverBrain.loading
+								onClicked: loadDialog.open()
+							}
+							Button {
+								Layout.fillWidth: true
+								text: "Clear"
+								enabled: !silverBrain.busy && !silverBrain.loading
+								onClicked: {
+									chatModel.clear()
+									silverBrain.clearHistory()
+								}
+							}
+						}
+						
+					}
+				}
+				Item { Layout.fillHeight: true }   // распорка прижимает всё вверх
+			}
+
+			// Разделитель
+			Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: "#d9d6cf" }
+
+			// ================= Чат интерфейс =================
+			ColumnLayout {
+					Layout.fillWidth: true
+					Layout.fillHeight: true
+					spacing: 8
+
+					RowLayout {
+									Layout.fillWidth: true
+
+									TextField {
+											id: modelPathField
+											Layout.fillWidth: true
+											placeholderTextColor: "#a09d94"
+											color: "#26251f"
+											background: Rectangle {
+													radius: 6
+													color: "#ffffff"
+													border.color: "#d9d6cf"
+											}
+											placeholderText: "Name of GGUF-model..."
+									}
+
+									Button {
+											text: "Load model"
+											background: Rectangle { radius: 6; color: "#e7e4de" }
+											onClicked: {
+													if (silverBrain.busy || silverBrain.loading) {
+															console.log("Engine busy or loading")
+															return
+													}
+													modelFileDialog.open()
+											}
+											enabled: !silverBrain.busy && !silverBrain.loading
+									}
+
+									Label { 
+											id: statusLabel; 
+											color: statusLabel.text.startsWith("Error")   ? "#c62828"
+															: statusLabel.text.startsWith("Loading...") ? "#2f6feb"
+															: "#2e7d32"
+									}
+							}
+
+							ProgressBar {
+									id: loadBar
+									visible: silverBrain.loading
+									Layout.fillWidth: true
+									Layout.preferredHeight: 4
+									from: 0
+									to: 1
+									value: silverBrain.loadProgress
+									indeterminate: silverBrain.embeddingLoading
+									background: null                    // убираем подложку и её отступы
+									contentItem: Item {
+											Rectangle {
+													width: loadBar.visualPosition * parent.width
+													height: parent.height
+													radius: 2
+													color: "#2f6feb"
+											}
+									}
+							}
+							ProgressBar {
+									id: promptBar
+									visible: false
+									Layout.fillWidth: true
+									Layout.preferredHeight: 4
+									from: 0
+									to: 100
+									background: null
+									contentItem: Item {
+											Rectangle {
+													width: promptBar.visualPosition * parent.width
+													height: parent.height
+													radius: 2
+													color: "#2e7d32"
+											}
+									}
+							}
+							Label {
+									id: generationStats
+									// Показываем только когда модель занята генерацией (но не загрузкой)
+									visible: silverBrain.busy && !silverBrain.loading 
+									Layout.fillWidth: true
+									horizontalAlignment: Text.AlignHCenter
+									font.pixelSize: 12
+									font.italic: true
+									color: "#2f6feb" // Синий цвет активности
+									
+									// Внутренние свойства для хранения последних значений
+									property int currentTokens: 0
+									property int currentFree: 0
+									property string currentSpeed: "0.0"
+									property string currentStatus: "💭 Thinking..." 
+									
+									// Формируем живую строку
+									text: "💭 Thinking... Generated: " + currentTokens + 
+											" tok. | Free: " + currentFree + 
+											" | Speed: " + currentSpeed + " t/s"
+							}
+
+
+							ListView {
+									id: chatList
+									Layout.fillWidth: true
+									Layout.fillHeight: true
+									anchors.margins: 16
+									model: chatModel  
+									clip: true
+									spacing: 8
+									
+
+									delegate: Loader {
+											required property var model
+											width: chatList.width - 32
+											sourceComponent: model.role === "stats" ? statsRow : bubble
+											Component {
+													id: bubble
+													ChatBubble {
+															width: parent.width
+															visible: model.role !== "stats"
+															isUser: model.role === "user"
+															messageText: model.text
+															reasoningText: model.reasoning
+															imageSource: model.image || ""
+													}
+											}
+											Component {
+													id: stats
+													Label {
+															visible: model.role === "stats"
+															width: parent.width
+															text: model.text
+															horizontalAlignment: Text.AlignHCenter
+															font.pixelSize: 11; font.italic: true; color: "#6b7280"
+															wrapMode: Text.WrapAnywhere
+													}                            
+											}
+											Component {
+													id: statsRow
+													Rectangle {
+															width: parent.width
+															height: statsLabel.implicitHeight + 16
+															color: "transparent" // Или "#f3f4f6" для легкой подложки
+															
+															Label {
+																	id: statsLabel
+																	anchors.top: parent.top
+																	anchors.topMargin: 8
+																	anchors.horizontalCenter: parent.horizontalCenter
+																	width: parent.width - 32
+																	horizontalAlignment: Text.AlignHCenter
+																	font.pixelSize: 11
+																	font.italic: true       // Курсив отличает от текста модели
+																	color: "#6b7280"        // Нейтральный серый цвет
+																	text: model.text
+																	wrapMode: Text.WrapAnywhere
+															}
+													}
+											}
+									}
+
+									// Автопрокрутка вниз при новых токенах
+									onCountChanged: positionViewAtEnd()
+
+									ScrollIndicator.vertical: ScrollIndicator {}
+							}
+
+							RowLayout {
+									
+
+									TextArea {
+											id: inputField
+											wrapMode: TextArea.Wrap
+											Layout.fillWidth: true
+											Layout.maximumHeight: 160  
+											placeholderTextColor: "#a09d94"
+											color: "#26251f"
+											background: Rectangle {
+													radius: 6
+													color: "#ffffff"
+													border.color: "#d9d6cf"
+											}
+											enabled: !silverBrain.busy && !silverBrain.loading
+											placeholderText: "Type your message..."
+												// Отправка — Cmd+Enter / Ctrl+Enter или кнопкой
+											Keys.onPressed: (event) => {
+													if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) &&
+															(event.modifiers & (Qt.MetaModifier | Qt.ControlModifier))) {
+															sendMessage()
+															event.accepted = true
+													}
+											}                      
+									}
+									Button {
+											text: "📎"
+											enabled: !silverBrain.busy && !silverBrain.loading
+											onClicked: attachDialog.open()
+									}
+									Label {
+											text: {
+													if (!silverBrain.imagePath || silverBrain.imagePath === "") return ""
+													var parts = silverBrain.imagePath.split("/")
+													return "🖼 " + parts[parts.length - 1]
+											}
+											visible: text !== ""
+											color: "#2f6feb"
+											MouseArea { anchors.fill: parent; onClicked: silverBrain.imagePath = "" }
+									}     
+									Button {
+											id: startButton
+											Layout.fillWidth: true
+											Layout.preferredWidth: 20
+											text: "Start"
+											background: Rectangle {
+																		radius: 6
+																		color: parent.pressed ? "#2564d0"
+																						: parent.hovered ? "#3b7bf1" : "#2f6feb"
+																	}
+											contentItem: Text { text: parent.text; color: "#ffffff"
+															horizontalAlignment: Text.AlignHCenter }
+											enabled: !silverBrain.busy && !silverBrain.loading
+											onClicked: sendMessage()
+									}
+									Button {
+										id: stopButton
+										text: "Stop"
+										Layout.fillWidth: true
+										Layout.preferredWidth: 20
+										enabled: silverBrain.busy
+										onClicked: silverBrain.stopGeneration()
+										background: Rectangle {
+											radius: 6
+											color: parent.enabled ? (parent.hovered ? "#d94343" : "#c62828")
+																	: "#f0eeea"
+										}
+										contentItem: Text {
+											text: parent.text
+											color: parent.enabled ? "#ffffff" : "#a09d94"
+											horizontalAlignment: Text.AlignHCenter
+										}
+									}
+							}
+					}
+			}
 
     Connections {
         target: silverBrain
@@ -734,3 +771,4 @@ ApplicationWindow {
         }
     }
 }
+
