@@ -491,9 +491,7 @@ ApplicationWindow {
                                 isUser: model.role === "user"
                                 messageText: model.text
                                 reasoningText: model.reasoning
-                                imageSource: model.role === "user"
-                                    ? "file:///C:/Users/admin/AppData/Roaming/SilverBrain/thumbs/t1796900395237.png"
-                                    : (model.image || "")
+                                imageSource: model.image || ""
                             }
                         }
                         Component {

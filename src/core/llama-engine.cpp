@@ -1095,7 +1095,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     if (spec && !prompt_tokens.empty()) {
         // --- ВЕТКА SPECULATIVE DECODING ---
         qDebug() << "[SilverBrain] Using speculative decoding, mode ="
-                 << (m_activeMode == SpecMode::Mtp ? "MTP" : "ngram-simple");
+                 << (m_activeMode == SpecMode::Mtp ? "MTP" : "ngram");
 
         common_speculative_begin(spec, seq_id, prompt_tokens);
 
@@ -1103,6 +1103,15 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
         int n_past = hasImage
             ? static_cast<int>(usedTokens(context)) - 1   // позиция последнего текстового токена
             : static_cast<int>(prompt_tokens.size());
+
+        // Картинка: eval_chunks декодировал якорь в позицию U-1.
+        // Для семантики текстового пути ("KV содержит 0..U-2, якорь
+        // декодирует verify-батч") освобождаем эту ячейку —
+        // пере-декодирование в занятую ячейку llama_decode не прощает.
+        if (hasImage) {
+            llama_memory_seq_rm(llama_get_memory(context), seq_id, n_past, -1);
+        }
+    
         
         while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested) {
             const int32_t rsBudget = llama_n_rs_seq(context) - 2;
@@ -1131,6 +1140,14 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             for (size_t i = 0; i < draft.size(); ++i) {
                 batch_tgt.add(draft[i], n_past + static_cast<int>(i), seq_id, true);
             }
+
+            qDebug() << "[SilverBrain] verify: n_past =" << n_past
+                    << "| nextPos =" << nextPos
+                    << "| used =" << usedTokens(context)
+                    << "| id_last =" << id_last
+                    << "| ptoks =" << prompt_tokens.size()
+                    << "| draft =" << draft.size();
+
 
             if (llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch_tgt.get()) != 0) {
                 emit generationError(QStringLiteral("Speculative verification failed"));
