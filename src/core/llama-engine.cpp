@@ -1141,12 +1141,12 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 batch_tgt.add(draft[i], n_past + static_cast<int>(i), seq_id, true);
             }
 
-            qDebug() << "[SilverBrain] verify: n_past =" << n_past
-                    << "| nextPos =" << nextPos
-                    << "| used =" << usedTokens(context)
-                    << "| id_last =" << id_last
-                    << "| ptoks =" << prompt_tokens.size()
-                    << "| draft =" << draft.size();
+            // qDebug() << "[SilverBrain] verify: n_past =" << n_past
+            //         << "| nextPos =" << nextPos
+            //         << "| used =" << usedTokens(context)
+            //         << "| id_last =" << id_last
+            //         << "| ptoks =" << prompt_tokens.size()
+            //         << "| draft =" << draft.size();
 
 
             if (llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch_tgt.get()) != 0) {

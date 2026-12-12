@@ -14,7 +14,7 @@ Item {
     property bool streaming: false
     property string imageSource: "" 
     onImageSourceChanged: console.log("### imgSrc ->", imageSource)
-    onMessageTextChanged: if (!root.isUser) console.log("### assistant text:", messageText)
+    //onMessageTextChanged: if (!root.isUser) console.log("### assistant text:", messageText)
 
 
     implicitHeight: bubble.implicitHeight
