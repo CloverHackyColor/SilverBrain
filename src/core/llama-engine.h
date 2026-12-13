@@ -182,6 +182,7 @@ private:
   SpecMode m_activeMode    = SpecMode::Off; // что реально создано
   bool m_hasBuiltInMTP = false;
   QString m_mtpDraftPath;  
+  QString m_plePath;
 
   std::set<llama_token> m_stopTokens;
   bool m_gpuEnabled = false;
