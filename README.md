@@ -1,5 +1,6 @@
 # SilverBrain
 This is crossplatform AI engine based on llama.cpp libraries with graphical UI. Our fork https://github.com/CloverHackyColor/llama.cpp is used, but master branch is not good, use silver-rx580 branch.
+This branch have a compatibility layer for Polaris architecture.
 
 ## Download
 git clone --recurse-submodule https://github.com/CloverHackyColor/SilverBrain.git
@@ -18,6 +19,10 @@ cd ../..
 
 ## Requirements
 Qt6 preferable, Qt5.15 is possible
+
+## Hardware compatibility
+It should work on x86_64 and Apple Silicon computers with AMD, Nvidia, Intel and Apple graphics. You should have as much RAM + VRAM as possible.
+More memory - more smart models can be used and more fast answer you will get. For example 16Gb RAM without discrete graphics was tested.
 
 # User Guide to the Interface
 
@@ -154,3 +159,13 @@ The **right column** is the chat itself: the top bar with the model path field, 
 3. Set GPU layers as high as your VRAM allows, then press **Reload model after changes**.
 4. Use **Index project** once per codebase; ask questions in the chat.
 5. Watch the statistics line — press **Clear** (Chat history) or raise context size when "Remaining" runs low.
+
+
+---
+
+### Acknowlegments 
+@SergeySlice for the project
+@engeldlgado for the patches to llama.cpp project which made AMD Polaris is possible
+@graydini for the speed optimization
+The creators of llama.cpp project https://github.com/ggml-org/llama.cpp for the base of this project
+The creators of different AIs that made vibe-coding be possible.
