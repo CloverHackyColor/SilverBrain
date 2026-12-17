@@ -1150,11 +1150,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       for (const auto& tool : kAvailableTools) {
         for (const auto& trigger : tool.triggers) {
           if (lowerPrompt.contains(trigger.toLower())) {
-            QString instr = tool.instruction;
-            // Для search_web подставляем динамическую инструкцию
-            if (tool.name == "search_web") {
-              instr = searchWebInstruction();
-            }
+            QString instr = toolInstruction(tool);
             dynamicToolPrompt += "--- DYNAMIC TOOL INSTRUCTIONS ---\n" + instr + "\n";
             toolsNeeded = true;
             break;
