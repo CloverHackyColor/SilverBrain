@@ -18,10 +18,12 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>

@@ -40,7 +40,11 @@ R"(You are SilverBrain, a helpful and precise coding assistant.
 CRITICAL RULES:
 - Use <think>...</think> tags for ALL intermediate reasoning and analysis before giving a final answer.
 - Final answer goes AFTER the </think> tag.
-- If dynamic tool instructions are provided in the context, follow them exactly.)"
+- If dynamic tool instructions are provided in the context, follow them exactly.
+- You have access to a web_search tool that performs real internet searches.
+It is NOT offline. When a question requires fresh or factual information,
+you MUST call web_search. Never say you cannot access the internet —
+you can, through the tool.)"
 };
   
 
@@ -462,113 +466,294 @@ static QString findDraft(const QString &modelPath) {
   return pool.isEmpty() ? QString() : pool.first();
 }
 
-static bool pleArchitectureMatches(
-    const QString &plePath,
-    const QString &modelPath)
+// static bool pleArchitectureMatches(
+//     const QString &plePath,
+//     const QString &modelPath)
+// {
+//     auto pleArch = getGgufString(
+//         plePath, QStringLiteral("general.architecture"));
+
+//     auto modelArch = getGgufString(
+//         modelPath, QStringLiteral("general.architecture"));
+
+//     qWarning() << "[SilverBrain] PLE: architectures: "
+//             << QString::fromStdString(*pleArch)
+//             << " and "
+//             << QString::fromStdString(*modelArch);    
+
+//     if (!pleArch || pleArch->empty()) {
+//         qDebug() << "[SilverBrain] PLE: no architecture metadata;"
+//                     " skipping architecture check";
+//         return true;
+//     }
+
+//     if (!modelArch || modelArch->empty()) {
+//         return false;
+//     }
+//     if (*pleArch != *modelArch) {
+//         qWarning() << "[SilverBrain] PLE: architecture mismatch:"
+//                    << QString::fromStdString(*pleArch)
+//                    << "!="
+//                    << QString::fromStdString(*modelArch);
+//         return false;
+//     }
+
+//     return true;
+// }
+
+//   static bool isPleOnlyGguf(const QString &path) {
+//     gguf_init_params params = {
+//         /*.no_alloc = */ true,
+//         /*.ctx = */ nullptr
+//     };
+
+//     gguf_context *ctx =
+//         gguf_init_from_file(path.toStdString().c_str(), params);
+
+//     if (!ctx) {
+//         qDebug() << "[SilverBrain] no ctx ";
+//         return false;
+//     }
+//     qDebug() << "[SilverBrain] tensor_name " << gguf_get_tensor_name(ctx, 0);
+//     bool result =
+//         gguf_get_n_tensors(ctx) == 1 &&
+//         strcmp(
+//             gguf_get_tensor_name(ctx, 0),
+//             "per_layer_token_embd.weight"
+//         ) == 0;
+
+//     gguf_free(ctx);
+//     return result;
+// }
+
+// ищем Ple файл по образцу поиска mtp- файла
+// static QString findPleFile(const QString &modelPath) {
+//     if (modelPath.isEmpty())
+//         return QString();
+
+//     QFileInfo fi(modelPath);
+//     QDir dir = fi.dir();
+
+//     QStringList candidates;
+
+//     const QStringList files =
+//         dir.entryList({QStringLiteral("*.gguf")}, QDir::Files,
+//                       QDir::Name);
+
+//     for (const QString &fileName : files) {
+//         const QString filePath = dir.absoluteFilePath(fileName);
+
+//         if (QFileInfo(filePath).canonicalFilePath() ==
+//             fi.canonicalFilePath()) {
+//             continue;
+//         }
+//         qDebug() << "[SilverBrain] test ple file " <<  fileName;
+//         if (!fileName.contains(QStringLiteral("ngram"),
+//                                Qt::CaseInsensitive)) {
+//             continue;
+//         }
+
+//         if (isPleOnlyGguf(filePath) && pleArchitectureMatches(filePath, modelPath)) {
+//             candidates.append(filePath);
+//         }
+//     }
+
+//     if (candidates.size() > 1) {
+//         qWarning() << "[SilverBrain] PLE: multiple sidecars found:"
+//                    << candidates
+//                    << "- none selected";
+//         return QString();
+//     }
+
+//     if (candidates.size() == 1) {
+//         qDebug() << "[SilverBrain] PLE Autodetect: SUCCESS!"
+//                  << candidates.first();
+//         return candidates.first();
+//     }
+
+//     return QString();
+// }
+
+struct GgufMeta {
+    QString arch;
+    QString name;
+    size_t  nTensors        = 0;
+    size_t  vocabSize       = 0;
+    size_t  embeddingLength = 0;
+    QStringList tensorNames;
+};
+
+// Считываем только метаданные GGUF (заголовок + имена тензоров), без данных.
+bool readGgufMeta(const QString & path, GgufMeta & out)
 {
-    auto pleArch = getGgufString(
-        plePath, QStringLiteral("general.architecture"));
+    gguf_init_params params{};
+    params.no_alloc = true;
+    params.ctx      = nullptr;
 
-    auto modelArch = getGgufString(
-        modelPath, QStringLiteral("general.architecture"));
-
-    qWarning() << "[SilverBrain] PLE: architectures: "
-            << QString::fromStdString(*pleArch)
-            << " and "
-            << QString::fromStdString(*modelArch);    
-
-    if (!pleArch || pleArch->empty()) {
-        qDebug() << "[SilverBrain] PLE: no architecture metadata;"
-                    " skipping architecture check";
-        return true;
-    }
-
-    if (!modelArch || modelArch->empty()) {
+    gguf_context * raw = gguf_init_from_file(path.toUtf8().constData(), params);
+    if (!raw)
         return false;
-    }
-    if (*pleArch != *modelArch) {
-        qWarning() << "[SilverBrain] PLE: architecture mismatch:"
-                   << QString::fromStdString(*pleArch)
-                   << "!="
-                   << QString::fromStdString(*modelArch);
+
+    const std::unique_ptr<gguf_context, void (*)(gguf_context *)> guard(
+        raw, [](gguf_context * c) { gguf_free(c); });
+
+    auto str = [&](const char * key) -> QString {
+        const int id = gguf_find_key(raw, key);
+        if (id < 0 || gguf_get_kv_type(raw, id) != GGUF_TYPE_STRING)
+            return QString();
+        const char * s = gguf_get_val_str(raw, id);
+        return s ? QString::fromUtf8(s) : QString();
+    };
+
+    auto u64 = [&](const char * key) -> size_t {
+        const int id = gguf_find_key(raw, key);
+        if (id < 0) return 0;
+        switch (gguf_get_kv_type(raw, id)) {
+        case GGUF_TYPE_UINT64: return size_t(gguf_get_val_u64(raw, id));
+        case GGUF_TYPE_INT64:  return size_t(gguf_get_val_i64(raw, id));
+        case GGUF_TYPE_UINT32: return size_t(gguf_get_val_u32(raw, id));
+        case GGUF_TYPE_INT32:  return size_t(gguf_get_val_i32(raw, id));
+        default: return 0;
+        }
+    };
+
+    out.arch     = str("general.architecture");
+    out.name     = str("general.name");
+    out.nTensors = gguf_get_n_tensors(raw);
+
+    const int vocabId = gguf_find_key(raw, "tokenizer.ggml.tokens");
+    if (vocabId >= 0 && gguf_get_kv_type(raw, vocabId) == GGUF_TYPE_ARRAY)
+        out.vocabSize = size_t(gguf_get_arr_n(raw, vocabId));
+
+    if (!out.arch.isEmpty())
+        out.embeddingLength =
+            u64(qPrintable(out.arch + QStringLiteral(".embedding_length")));
+
+    for (size_t i = 0; i < out.nTensors; ++i)
+        out.tensorNames << QString::fromUtf8(gguf_get_tensor_name(raw, i));
+
+    return !out.arch.isEmpty();
+}
+
+// Сайдкар валиден, только если все его тензоры — MTP-слой.
+// Если у твоего формата сайдкара другое именование — поменяй маркер здесь.
+bool tensorsAllNextn(const GgufMeta & m)
+{
+    if (m.nTensors == 0)
         return false;
-    }
+    for (const QString & t : m.tensorNames)
+        if (!t.contains(QStringLiteral("nextn"), Qt::CaseInsensitive))
+            return false;
+    return true;
+}
+
+// Жёсткая проверка совместимости: только содержимое GGUF, никаких имён файлов.
+bool pleCompatible(const GgufMeta & main, const GgufMeta & ple)
+{
+    if (ple.arch.isEmpty() || ple.arch != main.arch)
+        return false;
+    if (main.vocabSize == 0 || ple.vocabSize != main.vocabSize)
+        return false;
+    if (main.embeddingLength == 0 || ple.embeddingLength != main.embeddingLength)
+        return false;
+    if (!tensorsAllNextn(ple))
+        return false;
+
+    // Основная модель не должна уже нести MTP-тензоры — иначе она самодостаточна.
+    for (const QString & t : main.tensorNames)
+        if (t.contains(QStringLiteral("nextn"), Qt::CaseInsensitive))
+            return false;
 
     return true;
 }
 
-  static bool isPleOnlyGguf(const QString &path) {
-    gguf_init_params params = {
-        /*.no_alloc = */ true,
-        /*.ctx = */ nullptr
-    };
-
-    gguf_context *ctx =
-        gguf_init_from_file(path.toStdString().c_str(), params);
-
-    if (!ctx) {
-        qDebug() << "[SilverBrain] no ctx ";
-        return false;
-    }
-    qDebug() << "[SilverBrain] tensor_name " << gguf_get_tensor_name(ctx, 0);
-    bool result =
-        gguf_get_n_tensors(ctx) == 1 &&
-        strcmp(
-            gguf_get_tensor_name(ctx, 0),
-            "per_layer_token_embd.weight"
-        ) == 0;
-
-    gguf_free(ctx);
-    return result;
+// Насколько имя сайдкара похоже на имя модели: общий префикс базовых имён.
+int nameAffinity(const QString & modelPath, const QString & plePath)
+{
+    const QString m = QFileInfo(modelPath).completeBaseName();
+    const QString p = QFileInfo(plePath).completeBaseName();
+    int common = 0;
+    while (common < m.size() && common < p.size() && m[common] == p[common])
+        ++common;
+    return common;
 }
 
-// ищем Ple файл по образцу поиска mtp- файла
-static QString findPleFile(const QString &modelPath) {
+static QString findPleFile(const QString & modelPath)
+{
     if (modelPath.isEmpty())
         return QString();
 
     QFileInfo fi(modelPath);
-    QDir dir = fi.dir();
+    const QDir dir = fi.dir();
+    const QString canonicalModel = fi.canonicalFilePath();
 
-    QStringList candidates;
-
-    const QStringList files =
-        dir.entryList({QStringLiteral("*.gguf")}, QDir::Files,
-                      QDir::Name);
-
-    for (const QString &fileName : files) {
-        const QString filePath = dir.absoluteFilePath(fileName);
-
-        if (QFileInfo(filePath).canonicalFilePath() ==
-            fi.canonicalFilePath()) {
-            continue;
-        }
-        qDebug() << "[SilverBrain] test ple file " <<  fileName;
-        if (!fileName.contains(QStringLiteral("ngram"),
-                               Qt::CaseInsensitive)) {
-            continue;
-        }
-
-        if (isPleOnlyGguf(filePath) && pleArchitectureMatches(filePath, modelPath)) {
-            candidates.append(filePath);
-        }
-    }
-
-    if (candidates.size() > 1) {
-        qWarning() << "[SilverBrain] PLE: multiple sidecars found:"
-                   << candidates
-                   << "- none selected";
+    GgufMeta mainMeta;
+    if (!readGgufMeta(modelPath, mainMeta)) {
+        qWarning() << "[SilverBrain] PLE: cannot read model metadata:" << modelPath;
         return QString();
     }
 
-    if (candidates.size() == 1) {
-        qDebug() << "[SilverBrain] PLE Autodetect: SUCCESS!"
-                 << candidates.first();
-        return candidates.first();
+    struct Candidate {
+        QFileInfo fi;
+        GgufMeta  meta;
+        int       score = 0;
+    };
+    QVector<Candidate> candidates;
+
+    for (const QFileInfo & f : dir.entryInfoList({ QStringLiteral("*.gguf") },
+                                                 QDir::Files, QDir::Name)) {
+        if (f.canonicalFilePath() == canonicalModel)
+            continue;
+        if (!f.fileName().contains(QStringLiteral("ngram"), Qt::CaseInsensitive))
+            continue;
+
+        GgufMeta m;
+        if (!readGgufMeta(f.absoluteFilePath(), m))
+            continue;
+        if (!pleCompatible(mainMeta, m))
+            continue;
+
+        int score = nameAffinity(modelPath, f.absoluteFilePath());
+
+        // Бонус, если general.name сайдкара согласован с моделью.
+        if (!mainMeta.name.isEmpty() && !m.name.isEmpty()
+            && (m.name.startsWith(mainMeta.name) || mainMeta.name.startsWith(m.name)))
+            score += 16;
+
+        qDebug() << "[SilverBrain] PLE candidate:" << f.fileName()
+                 << "score" << score
+                 << "tensors" << qint64(m.nTensors);
+        candidates.append({ f, m, score });
     }
 
-    return QString();
+    if (candidates.isEmpty()) {
+        qDebug() << "[SilverBrain] PLE Autodetect: no compatible sidecar";
+        return QString();
+    }
+
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate & a, const Candidate & b) { return a.score > b.score; });
+
+    // Отсекаем совсем непохожие имена: сайдкар должен быть явно «родным».
+    const QString mainBase = fi.completeBaseName();
+    const int minScore = qMax(8, mainBase.size() / 2);
+    if (candidates.first().score < minScore) {
+        qWarning() << "[SilverBrain] PLE: only weakly matching sidecar found,"
+                   << candidates.first().fi.fileName() << "- none selected";
+        return QString();
+    }
+
+    // Неоднозначность: два кандидата с одинаковым счётом — не рискуем.
+    if (candidates.size() > 1 && candidates[0].score == candidates[1].score) {
+        qWarning() << "[SilverBrain] PLE: ambiguous sidecars:" << candidates[0].fi.fileName()
+                   << "vs" << candidates[1].fi.fileName() << "- none selected";
+        return QString();
+    }
+
+    qDebug() << "[SilverBrain] PLE Autodetect: SUCCESS!" << candidates.first().fi.fileName();
+    return candidates.first().fi.absoluteFilePath();
 }
+
 
 }  // specAutoDetect
 
@@ -865,7 +1050,12 @@ bool LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx, i
       };
 
       model = llama_model_load_from_splits(paths, 2, modelParams);
-  } else {
+      if (!model) {
+        qWarning() << "[SilverBrain] PLE: split load failed for"
+                   << plePath << "- falling back to single-file load";
+      }
+  } 
+  if (!model) {
       model = llama_model_load_from_file(
           modelPath.toStdString().c_str(), modelParams);
   } 
@@ -973,7 +1163,7 @@ qDebug() << "[SilverBrain] Context flash_attn explicitly set to false, threads =
   // =========================================================
   // подключение PLE файла, если есть
   // =========================================================
-  m_plePath = SpecAutoDetect::findPleFile(modelPath);
+  //m_plePath = SpecAutoDetect::findPleFile(modelPath);
  
   // =========================================================
   // ЛОГИКА ВКЛЮЧЕНИЯ MTP (ВСТРОЕННЫЙ ИЛИ ВНЕШНИЙ)

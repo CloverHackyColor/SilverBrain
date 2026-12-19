@@ -32,7 +32,7 @@ endif()
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Quick QuickControls2 Widgets Network Svg)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Quick QuickControls2 Widgets Network Svg)
 
-find_package(OpenMP REQUIRED)
+#find_package(OpenMP REQUIRED)
 
 message(STATUS "Using Qt ${QT_VERSION_MAJOR}: ${Qt${QT_VERSION_MAJOR}_DIR}")
 
@@ -47,7 +47,7 @@ set(LLAMA_BUILD_UI       OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_MTMD     ON  CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_IS_DEV   OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE          ON  CACHE BOOL "" FORCE) 
-set(GGML_OPENMP         ON CACHE BOOL "" FORCE)
+#set(GGML_OPENMP         ON CACHE BOOL "" FORCE)
 
 set(BUILD_PRECOMPILE_LIB ON CACHE BOOL "" FORCE)
 if(APPLE)
@@ -160,6 +160,7 @@ if(BUILD_PRECOMPILE_LIB AND APPLE AND GGML_METAL_EMBED_LIBRARY AND TARGET ggml-m
         fa_vec_q5_1
         fa_vec_q8_0
         mul_mv
+        mul_mv_w64
         mul_mv_mma
         mul_mm
         mul_mm_w64
@@ -354,8 +355,8 @@ endif()
 # ------------------------------------------------------------------ Linux ---
 # Специальных условий не нужно
 #     llama - временно вынесем из списка
-target_link_libraries(SilverBrain
-    OpenMP::OpenMP_CXX
+#   OpenMP::OpenMP_CXX
+target_link_libraries(SilverBrain   
     Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::Quick
     Qt${QT_VERSION_MAJOR}::QuickControls2

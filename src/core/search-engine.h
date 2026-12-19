@@ -63,7 +63,7 @@ struct SearchEngine {
   }
 };
 
-// “аблица известных конфигураций Ч пользователь выбирает из неЄ и добавл¤ет в свой список
+// Таблица известных конфигураций - пользователь выбирает из неё и добавляет в свой список
 namespace SearchPresets {
   inline QVector<SearchEngine> all() {
     QVector<SearchEngine> v;
@@ -136,7 +136,7 @@ namespace SearchPresets {
   }
 } // namespace SearchPresets
 
-// ’ранилище пользовательских движков
+// Хранилище пользовательских движков
 class SearchEngineStore {
 public:
   static QVector<SearchEngine> load() {
