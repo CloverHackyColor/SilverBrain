@@ -6,11 +6,11 @@
 
 struct ToolDefinition {
   QString name;
-  QStringList triggers; //  лючевые слова или теги, активирующие инструмент
-  QString instruction;  // »нструкци¤, котора¤ будет динамически добавлена в промпт
+  QStringList triggers; // Ключевые слова или теги, активирующие инструмент
+  QString instruction;  // Инструкция, которая будет динамически добавлена в промпт
 };
 
-// read_file Ч статическа¤ инструкци¤
+// read_file - статическая инструкция
 const ToolDefinition kReadFileTool = {
     "read_file",
     {"<read_file>", "прочитай файл", "read file", "проанализируй файл",
@@ -23,7 +23,12 @@ const ToolDefinition kReadFileTool = {
     "CRITICAL: Stop generating immediately after </tool_call>."
 };
 
-// search_web Ч инструкци¤ формируетс¤ динамически
+inline QString toolInstruction(const ToolDefinition& t) {
+  return (t.name == "search_web") ? searchWebInstruction() : t.instruction;
+}
+
+
+// search_web - инструкция формируется динамически
 inline QString searchWebInstruction() {
   auto engines = SearchEngineStore::load();
   int activeIdx = SearchEngineStore::activeIndex();
@@ -49,10 +54,10 @@ const ToolDefinition kSearchWebTool = {
     "search_web",
     {"<search_web>", "найди в интернете", "поиск в web", "погугли",
      "search web", "найди информацию", "что говорит интернет"},
-    "" // instruction заполн¤етс¤ динамически через searchWebInstruction()
+    "" // instruction заполняется динамически через searchWebInstruction()
 };
 
-// fetch_url Ч статическа¤ инструкци¤
+// fetch_url - статическая инструкция
 const ToolDefinition kFetchUrlTool = {
     "fetch_url",
     {"<fetch_url>", "прочитай страницу", "открой ссылку", "fetch url",
@@ -65,5 +70,5 @@ const ToolDefinition kFetchUrlTool = {
     "CRITICAL: Stop generating immediately after </tool_call>."
 };
 
-// √лобальный реестр доступных инструментов.
+// Глобальный реестр доступных инструментов.
 const QVector<ToolDefinition> kAvailableTools = { kReadFileTool, kSearchWebTool, kFetchUrlTool };
