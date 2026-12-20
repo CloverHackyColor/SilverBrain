@@ -165,7 +165,11 @@ The **right column** is the chat itself: the top bar with the model path field, 
 
 ### Acknowlegments 
 @SergeySlice for the project
-@engeldlgado for the patches to llama.cpp project which made AMD Polaris is possible
-@graydini for the speed optimization
+
+@engeldlgado, @thiensubs for the patches to llama.cpp project which made AMD Polaris is possible
+
+@graydini, @andruwa13 for the speed optimization
+
 The creators of llama.cpp project https://github.com/ggml-org/llama.cpp for the base of this project
+
 The creators of different AIs that made vibe-coding be possible.
