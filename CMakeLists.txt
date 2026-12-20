@@ -32,7 +32,7 @@ endif()
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Quick QuickControls2 Widgets Network Svg)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Quick QuickControls2 Widgets Network Svg)
 
-#find_package(OpenMP REQUIRED)
+find_package(OpenMP REQUIRED)
 
 message(STATUS "Using Qt ${QT_VERSION_MAJOR}: ${Qt${QT_VERSION_MAJOR}_DIR}")
 
@@ -47,7 +47,7 @@ set(LLAMA_BUILD_UI       OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_MTMD     ON  CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_IS_DEV   OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE          ON  CACHE BOOL "" FORCE) 
-#set(GGML_OPENMP         ON CACHE BOOL "" FORCE)
+set(GGML_OPENMP         ON CACHE BOOL "" FORCE)
 
 set(BUILD_PRECOMPILE_LIB ON CACHE BOOL "" FORCE)
 if(APPLE)
@@ -118,14 +118,15 @@ add_executable(SilverBrain
     src/core/code-index.cpp
     src/core/code-retriever.h
     src/core/code-retriever.cpp
+    src/core/gguf-helper.h
     src/core/silverbrain-engine.h
     src/core/silverbrain-engine.cpp
-    src/core/web-search.cpp      # <-- ДОБАВИТЬ
-    src/core/web-fetch.cpp       # <-- ДОБАВИТЬ
-     src/core/tools.h             # <-- ДОБАВИТЬ
-    src/core/search-engine.h     # <-- ДОБАВИТЬ
-    src/core/web-search.h        # <-- ДОБАВИТЬ
-    src/core/web-fetch.h         # <-- ДОБАВИТЬ
+    src/core/web-search.cpp      
+    src/core/web-fetch.cpp      
+     src/core/tools.h           
+    src/core/search-engine.h    
+    src/core/web-search.h     
+    src/core/web-fetch.h      
     ${QML_RESOURCES}
     ${TREE_SITTER_CPP_SOURCES} 
 )
@@ -354,9 +355,9 @@ endif()
 
 # ------------------------------------------------------------------ Linux ---
 # Специальных условий не нужно
-#     llama - временно вынесем из списка
-#   OpenMP::OpenMP_CXX
-target_link_libraries(SilverBrain   
+#   
+target_link_libraries(SilverBrain  
+    OpenMP::OpenMP_CXX 
     Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::Quick
     Qt${QT_VERSION_MAJOR}::QuickControls2

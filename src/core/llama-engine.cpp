@@ -4,6 +4,7 @@
 #include "mtmd.h"
 #include "web-fetch.h"
 #include "web-search.h"
+#include "gguf-helper.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -89,31 +90,20 @@ int32_t usedTokens(llama_context *ctx) {
 namespace MmprojAutoDetect {
 
 // Универсальное чтение uint32/uint64 из метаданных GGUF
-static std::optional<uint32_t> getGgufDim(const QString &path,
-                                          const QStringList &keys) {
-  struct gguf_init_params params = {/*.no_alloc = */ true, /*.ctx = */ nullptr};
-  gguf_context *ctx = gguf_init_from_file(path.toStdString().c_str(), params);
-  if (!ctx)
-    return std::nullopt;
+// Универсальное чтение uint32/uint64 из метаданных GGUF без аллокации весов
+static std::optional<uint32_t> getGgufDim(const QString & path,
+                                          const QStringList & keys) {
+    GgufFile f(path);
+    if (!f.valid())
+        return std::nullopt;
 
-  for (const QString &key : keys) {
-    int key_idx = gguf_find_key(ctx, key.toStdString().c_str());
-    if (key_idx != -1) {
-      enum gguf_type type = gguf_get_kv_type(ctx, key_idx);
-      if (type == GGUF_TYPE_UINT32) {
-        uint32_t val = gguf_get_val_u32(ctx, key_idx);
-        gguf_free(ctx);
-        return val;
-      } else if (type == GGUF_TYPE_UINT64) {
-        uint64_t val = gguf_get_val_u64(ctx, key_idx);
-        gguf_free(ctx);
-        return static_cast<uint32_t>(val);
-      }
-    }
-  }
-  gguf_free(ctx);
-  return std::nullopt;
+    for (const QString & key : keys)
+        if (auto v = f.u32Loose(key.toUtf8().constData()))
+            return v;
+
+    return std::nullopt;
 }
+
 
 // "Очищает" имя файла от mmproj и суффиксов квантования
 static QString coreName(const QString &s) {
@@ -245,38 +235,17 @@ static QList<Candidate> findCandidates(const QString &modelPath) {
 namespace SpecAutoDetect {
 
 // Быстрое чтение uint32 из метаданных GGUF без аллокации весов
-static std::optional<uint32_t> getGgufUInt32(const QString &path,
-                                             const QString &key) {
-  struct gguf_init_params params = {/*.no_alloc = */ true, /*.ctx = */ nullptr};
-  gguf_context *ctx = gguf_init_from_file(path.toStdString().c_str(), params);
-  if (!ctx)
-    return std::nullopt;
-  int key_idx = gguf_find_key(ctx, key.toStdString().c_str());
-  if (key_idx != -1 && gguf_get_kv_type(ctx, key_idx) == GGUF_TYPE_UINT32) {
-    uint32_t val = gguf_get_val_u32(ctx, key_idx);
-    gguf_free(ctx);
-    return val;
-  }
-  gguf_free(ctx);
-  return std::nullopt;
+static std::optional<uint32_t> getGgufUInt32(const QString & path,
+                                             const QString & key) {
+    GgufFile f(path);
+    return f.valid() ? f.u32(key.toUtf8().constData()) : std::nullopt;
 }
 
 // Быстрое чтение string из метаданных GGUF
-static std::optional<std::string> getGgufString(const QString &path,
-                                                const QString &key) {
-  struct gguf_init_params params = {/*.no_alloc = */ true, /*.ctx = */ nullptr};
-  gguf_context *ctx = gguf_init_from_file(path.toStdString().c_str(), params);
-  if (!ctx)
-    return std::nullopt;
-  int key_idx = gguf_find_key(ctx, key.toStdString().c_str());
-  if (key_idx != -1 && gguf_get_kv_type(ctx, key_idx) == GGUF_TYPE_STRING) {
-    const char *val = gguf_get_val_str(ctx, key_idx);
-    std::string result = val ? val : "";
-    gguf_free(ctx);
-    return result;
-  }
-  gguf_free(ctx);
-  return std::nullopt;
+static std::optional<std::string> getGgufString(const QString & path,
+                                                const QString & key) {
+    GgufFile f(path);
+    return f.valid() ? f.str(key.toUtf8().constData()) : std::nullopt;
 }
 
 // Проверка наличия встроенного MTP в модели
@@ -466,174 +435,94 @@ static QString findDraft(const QString &modelPath) {
   return pool.isEmpty() ? QString() : pool.first();
 }
 
-// static bool pleArchitectureMatches(
-//     const QString &plePath,
-//     const QString &modelPath)
-// {
-//     auto pleArch = getGgufString(
-//         plePath, QStringLiteral("general.architecture"));
-
-//     auto modelArch = getGgufString(
-//         modelPath, QStringLiteral("general.architecture"));
-
-//     qWarning() << "[SilverBrain] PLE: architectures: "
-//             << QString::fromStdString(*pleArch)
-//             << " and "
-//             << QString::fromStdString(*modelArch);    
-
-//     if (!pleArch || pleArch->empty()) {
-//         qDebug() << "[SilverBrain] PLE: no architecture metadata;"
-//                     " skipping architecture check";
-//         return true;
-//     }
-
-//     if (!modelArch || modelArch->empty()) {
-//         return false;
-//     }
-//     if (*pleArch != *modelArch) {
-//         qWarning() << "[SilverBrain] PLE: architecture mismatch:"
-//                    << QString::fromStdString(*pleArch)
-//                    << "!="
-//                    << QString::fromStdString(*modelArch);
-//         return false;
-//     }
-
-//     return true;
-// }
-
-//   static bool isPleOnlyGguf(const QString &path) {
-//     gguf_init_params params = {
-//         /*.no_alloc = */ true,
-//         /*.ctx = */ nullptr
-//     };
-
-//     gguf_context *ctx =
-//         gguf_init_from_file(path.toStdString().c_str(), params);
-
-//     if (!ctx) {
-//         qDebug() << "[SilverBrain] no ctx ";
-//         return false;
-//     }
-//     qDebug() << "[SilverBrain] tensor_name " << gguf_get_tensor_name(ctx, 0);
-//     bool result =
-//         gguf_get_n_tensors(ctx) == 1 &&
-//         strcmp(
-//             gguf_get_tensor_name(ctx, 0),
-//             "per_layer_token_embd.weight"
-//         ) == 0;
-
-//     gguf_free(ctx);
-//     return result;
-// }
-
-// ищем Ple файл по образцу поиска mtp- файла
-// static QString findPleFile(const QString &modelPath) {
-//     if (modelPath.isEmpty())
-//         return QString();
-
-//     QFileInfo fi(modelPath);
-//     QDir dir = fi.dir();
-
-//     QStringList candidates;
-
-//     const QStringList files =
-//         dir.entryList({QStringLiteral("*.gguf")}, QDir::Files,
-//                       QDir::Name);
-
-//     for (const QString &fileName : files) {
-//         const QString filePath = dir.absoluteFilePath(fileName);
-
-//         if (QFileInfo(filePath).canonicalFilePath() ==
-//             fi.canonicalFilePath()) {
-//             continue;
-//         }
-//         qDebug() << "[SilverBrain] test ple file " <<  fileName;
-//         if (!fileName.contains(QStringLiteral("ngram"),
-//                                Qt::CaseInsensitive)) {
-//             continue;
-//         }
-
-//         if (isPleOnlyGguf(filePath) && pleArchitectureMatches(filePath, modelPath)) {
-//             candidates.append(filePath);
-//         }
-//     }
-
-//     if (candidates.size() > 1) {
-//         qWarning() << "[SilverBrain] PLE: multiple sidecars found:"
-//                    << candidates
-//                    << "- none selected";
-//         return QString();
-//     }
-
-//     if (candidates.size() == 1) {
-//         qDebug() << "[SilverBrain] PLE Autodetect: SUCCESS!"
-//                  << candidates.first();
-//         return candidates.first();
-//     }
-
-//     return QString();
-// }
-
 struct GgufMeta {
     QString arch;
     QString name;
     size_t  nTensors        = 0;
     size_t  vocabSize       = 0;
     size_t  embeddingLength = 0;
-    QStringList tensorNames;
+    int64_t splitTensorsCount = -1;  // kv split.tensors.count
+    int64_t splitNo           = -1;
+    int64_t splitCount        = -1;
+
+    struct Tensor { QString name; enum ggml_type type; size_t bytes; };
+    QVector<Tensor> tensors;
 };
 
 // Считываем только метаданные GGUF (заголовок + имена тензоров), без данных.
-bool readGgufMeta(const QString & path, GgufMeta & out)
+static bool readGgufMeta(const QString & path, GgufMeta & out)
 {
-    gguf_init_params params{};
-    params.no_alloc = true;
-    params.ctx      = nullptr;
-
-    gguf_context * raw = gguf_init_from_file(path.toUtf8().constData(), params);
-    if (!raw)
+    GgufFile f(path);
+    if (!f.valid())
         return false;
 
-    const std::unique_ptr<gguf_context, void (*)(gguf_context *)> guard(
-        raw, [](gguf_context * c) { gguf_free(c); });
+    out.nTensors = f.nTensors();
+    out.tensorNames = f.tensorNames();
 
-    auto str = [&](const char * key) -> QString {
-        const int id = gguf_find_key(raw, key);
-        if (id < 0 || gguf_get_kv_type(raw, id) != GGUF_TYPE_STRING)
-            return QString();
-        const char * s = gguf_get_val_str(raw, id);
-        return s ? QString::fromUtf8(s) : QString();
-    };
+    if (auto arch = f.str("general.architecture"))
+        out.arch = QString::fromStdString(*arch);
+    if (auto name = f.str("general.name"))
+        out.name = QString::fromStdString(*name);
 
-    auto u64 = [&](const char * key) -> size_t {
-        const int id = gguf_find_key(raw, key);
-        if (id < 0) return 0;
-        switch (gguf_get_kv_type(raw, id)) {
-        case GGUF_TYPE_UINT64: return size_t(gguf_get_val_u64(raw, id));
-        case GGUF_TYPE_INT64:  return size_t(gguf_get_val_i64(raw, id));
-        case GGUF_TYPE_UINT32: return size_t(gguf_get_val_u32(raw, id));
-        case GGUF_TYPE_INT32:  return size_t(gguf_get_val_i32(raw, id));
-        default: return 0;
-        }
-    };
+    if (auto v = f.arrLen("tokenizer.ggml.tokens"))
+        out.vocabSize = *v;
 
-    out.arch     = str("general.architecture");
-    out.name     = str("general.name");
-    out.nTensors = gguf_get_n_tensors(raw);
+    if (!out.arch.isEmpty()) {
+        const QByteArray a = out.arch.toUtf8();
+        if (auto e = f.u64Loose(qPrintable(a + ".embedding_length")))
+            out.embeddingLength = size_t(*e);
+        if (auto n = f.u64Loose(qPrintable(a + ".nextn_predict_layers")))
+            out.nextnPredictLayers = *n;
+    }
 
-    const int vocabId = gguf_find_key(raw, "tokenizer.ggml.tokens");
-    if (vocabId >= 0 && gguf_get_kv_type(raw, vocabId) == GGUF_TYPE_ARRAY)
-        out.vocabSize = size_t(gguf_get_arr_n(raw, vocabId));
+    out.splitNo           = f.i64Loose("split.no").value_or(-1);
+    out.splitCount        = f.i64Loose("split.count").value_or(-1);
+    out.splitTensorsCount = f.i64Loose("split.tensors.count").value_or(-1);
 
-    if (!out.arch.isEmpty())
-        out.embeddingLength =
-            u64(qPrintable(out.arch + QStringLiteral(".embedding_length")));
+    for (const QString & tn : out.tensorNames) {
+        const QByteArray n = tn.toUtf8();
+        if (auto t = f.tensor(n.constData()))
+            out.tensors.append({ tn, t->type, t->bytes });
+    }
 
-    for (size_t i = 0; i < out.nTensors; ++i)
-        out.tensorNames << QString::fromUtf8(gguf_get_tensor_name(raw, i));
-
-    return !out.arch.isEmpty();
+    return !out.arch.isEmpty() || out.nTensors > 0;
 }
+
+
+// Файл является PLE-таблицей ngram-table: ровно один тензор
+// per_layer_token_embd.* и companion-метаданные split.
+bool isPleTable(const GgufMeta & m)
+{
+    return m.nTensors == 1
+        && m.tensors.size() == 1
+        && m.tensors[0].name.startsWith(QStringLiteral("per_layer_token_embd"))
+        && m.splitTensorsCount >= 0;
+}
+
+bool pleCompatible(const GgufMeta & main, const GgufMeta & ple)
+{
+    if (!isPleTable(ple))
+        return false;
+
+    // Главный файл не должен сам нести таблицу — тогда он самодостаточен.
+    for (const Tensor & t : main.tensors)
+        if (t.name.startsWith(QStringLiteral("per_layer_token_embd")))
+            return false;
+    // Парность. Главный файл ключей split.* не несёт (это норма для
+    // несPLIT-ованного GGUF), поэтому сверяем с фактическим числом тензоров:
+    // сайдкар декларирует полный комплект main.nTensors + ple.nTensors.
+    if (ple.splitTensorsCount != int64_t(main.nTensors) + int64_t(ple.nTensors))
+        return false;
+
+    // Если главный файл всё же сплит-контейнер (split.* присутствуют) —
+    // сверяем напрямую.
+    if (main.splitTensorsCount >= 0
+        && ple.splitTensorsCount != main.splitTensorsCount)
+        return false;
+
+    return true;
+}
+
 
 // Сайдкар валиден, только если все его тензоры — MTP-слой.
 // Если у твоего формата сайдкара другое именование — поменяй маркер здесь.
@@ -693,6 +582,15 @@ static QString findPleFile(const QString & modelPath)
         return QString();
     }
 
+    // Модель уже несёт per-layer таблицу — она самодостаточна, сайдкар не нужен.
+    for (const auto & t : mainMeta.tensors) {
+        if (t.name.startsWith(QStringLiteral("per_layer_token_embd"))) {
+            qDebug() << "[SilverBrain] PLE Autodetect: model is self-contained,"
+                        "sidecar not needed";
+            return QString();
+        }
+    }
+
     struct Candidate {
         QFileInfo fi;
         GgufMeta  meta;
@@ -715,7 +613,8 @@ static QString findPleFile(const QString & modelPath)
 
         int score = nameAffinity(modelPath, f.absoluteFilePath());
 
-        // Бонус, если general.name сайдкара согласован с моделью.
+        // Бонус, если general.name согласован (у PLE-таблицы его нет —
+        // бонус просто не сработает).
         if (!mainMeta.name.isEmpty() && !m.name.isEmpty()
             && (m.name.startsWith(mainMeta.name) || mainMeta.name.startsWith(m.name)))
             score += 16;
@@ -735,6 +634,9 @@ static QString findPleFile(const QString & modelPath)
               [](const Candidate & a, const Candidate & b) { return a.score > b.score; });
 
     // Отсекаем совсем непохожие имена: сайдкар должен быть явно «родным».
+    // Родная пара вида "Model-Q5_0" / "Model-ngram-table-Q5_0" набирает
+    // аффинность почти в полный префикс, чужая модель той же архитектуры
+    // и тем же числом тензоров даст короткий общий префикс.
     const QString mainBase = fi.completeBaseName();
     const int minScore = qMax(8, mainBase.size() / 2);
     if (candidates.first().score < minScore) {
@@ -744,6 +646,8 @@ static QString findPleFile(const QString & modelPath)
     }
 
     // Неоднозначность: два кандидата с одинаковым счётом — не рискуем.
+    // С учётом строгой pleCompatible (сверка split.tensors.count) это
+    // практически невозможно, но страховка остаётся.
     if (candidates.size() > 1 && candidates[0].score == candidates[1].score) {
         qWarning() << "[SilverBrain] PLE: ambiguous sidecars:" << candidates[0].fi.fileName()
                    << "vs" << candidates[1].fi.fileName() << "- none selected";
@@ -782,11 +686,8 @@ LlamaWorker::~LlamaWorker() {
 
 // Убирает маркеры каналов из потока; если маркер разрезан между токенами,
 // хвост придерживается в hold до следующего куска.
-QString LlamaWorker::stripChannels(const QString &incoming) {
-
-    // fprintf(stderr,
-    //         "[Gemma4 stripChannels] CALLED, incoming='%s', inGemmaChannel=%d\n",
-    //         incoming.toUtf8().constData(), inGemmaChannel);
+QString LlamaWorker::stripChannels(const QString &incoming)
+{
     channelParseHold += incoming.toStdString();
 
     QString out;
@@ -797,35 +698,22 @@ QString LlamaWorker::stripChannels(const QString &incoming) {
     while (!channelParseHold.empty()) {
         // Ищем начало заголовка канала.
         if (!inGemmaChannel) {
-          // fprintf(stderr,
-          //         "[stripChannels] SEARCH opening='%s' (len=%zu), hold='%s' (len=%zu)\n",
-          //         opening.c_str(), opening.size(),
-          //         channelParseHold.c_str(), channelParseHold.size());
           const size_t pos = channelParseHold.find(opening);
-          // fprintf(stderr,
-          //         "[stripChannels] FIND pos=%zu, npos=%zu\n",
-          //         pos, std::string::npos);
           if (pos != std::string::npos) {
               if (pos > 0) {
                   out += QString::fromUtf8(
                       channelParseHold.data(), static_cast<int>(pos));
               }
-
               channelParseHold.erase(0, pos + opening.size());
               inGemmaChannel = true;
-
-              // fprintf(stderr,
-              //         "[stripChannels] OPEN marker found at %zu\n", pos);
               continue;
           }
 
           // Маркера нет — выдаём весь текст, кроме возможного
           // незавершённого префикса маркера в конце.
           size_t keep = 0;
-
           const size_t maxKeep = std::min(
               channelParseHold.size(), opening.size() - 1);
-
           for (size_t k = maxKeep; k > 0; --k) {
               if (channelParseHold.compare(
                       channelParseHold.size() - k,
@@ -837,7 +725,6 @@ QString LlamaWorker::stripChannels(const QString &incoming) {
           }
 
           const size_t safe = channelParseHold.size() - keep;
-
           if (safe == 0)
               break;
 
@@ -850,8 +737,6 @@ QString LlamaWorker::stripChannels(const QString &incoming) {
 
         // Внутри заголовка канала: ищем его закрытие.
         const size_t pos = channelParseHold.find(marker);
-        
-//        fprintf(stderr, "[stripChannels] CLOSE channel marker found\n");
 
         if (pos != std::string::npos) {
             // До закрывающего маркера находится имя канала,
@@ -871,11 +756,6 @@ QString LlamaWorker::stripChannels(const QString &incoming) {
         channelParseHold.erase(0, safe);
         break;
     }
-    // fprintf(stderr,
-    //         "[stripChannels] RETURN out='%s', hold='%s', inGemmaChannel=%d\n",
-    //         out.toUtf8().constData(),
-    //         channelParseHold.c_str(),
-    //         inGemmaChannel);
     return out;
 }
 
@@ -1128,12 +1008,8 @@ qDebug() << "[SilverBrain] Context flash_attn explicitly set to false, threads =
   // =========================================================
   if (mmprojPath.isEmpty()) {
     auto candidates = MmprojAutoDetect::findCandidates(modelPath);
-    // qDebug() << "[SilverBrain] Found" << candidates.size()
-    //          << "mmproj candidate(s).";
 
     for (const auto &cand : candidates) {
-      // qDebug() << "[SilverBrain] Trying candidate (priority" << cand.priority
-      //          << "):" << cand.path;
 
       mtmd_context_params mparams = mtmd_context_params_default();
       mparams.use_gpu = m_gpuEnabled;

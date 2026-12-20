@@ -1,5 +1,5 @@
 #pragma once
-
+#include <QtCore>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
