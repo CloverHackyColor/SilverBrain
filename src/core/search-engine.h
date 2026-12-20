@@ -9,7 +9,7 @@
 #include <QSettings>
 
 struct SearchEngine {
-  QString name;           // "My SearXNG" Ч как показывать в UI и в промпте
+  QString name;           // "My SearXNG"  как показывать в UI и в промпте
   QString urlTemplate;    // "https://searx.be/search?q={query}&format=json"
   QString method = "GET"; // "GET" или "POST"
   QString bodyTemplate;   // дл¤ POST: {"q":"{query}","count":{count}}
@@ -81,8 +81,9 @@ namespace SearchPresets {
       e.name = "DuckDuckGo Lite";
       e.urlTemplate = "https://lite.duckduckgo.com/lite/?q={query}";
       e.format = "html";
-      // »—ѕ–ј¬Ћ≈Ќ»≈: используем стандартный R"(...)" без кастомных делителей
-      e.htmlBlockRe = R"(<a[^>]+class="result-link"[^>]+href="(?<url>[^"]+) "[^ > ] * > (? <title>.* ? ) < / a > )";
+      //  используем стандартный R"(...)" без кастомных делителей
+      e.htmlBlockRe = R"re(<a[^>]+class="result-link"[^>]+href="(?<url>[^"]+)"[^>]*>(?<title>.*?)</a>)re";
+
       v << e;
     }
     {   // Brave Search Ч нужен ключ
@@ -109,7 +110,7 @@ namespace SearchPresets {
       e.jsonSnippet = "content";
       v << e;
     }
-    {   // Wikipedia (ru) Ч часто достаточно
+    {   // Wikipedia (ru)  часто достаточно
       SearchEngine e;
       e.name = "Wikipedia (ru)";
       e.urlTemplate = "https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch={query}&srlimit={count}&format=json";

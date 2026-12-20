@@ -179,7 +179,9 @@ QString WebSearch::parseBody(const SearchEngine& engine, const QByteArray& data,
 QString WebSearch::run(const SearchEngine& engine, const QString& query, int count) {
   QNetworkAccessManager nam;
 
-  QUrl url(subst(engine.urlTemplate, query, count, engine.apiKey));
+  //QUrl url(subst(engine.urlTemplate, query, count, engine.apiKey));
+  QUrl url(substUrl(engine, engine.urlTemplate, query, count));
+
   QNetworkRequest req(url);
   req.setHeader(QNetworkRequest::UserAgentHeader, "SilverBrain/1.0");
   req.setTransferTimeout(15000);
@@ -227,4 +229,3 @@ QString WebSearch::run(const SearchEngine& engine, const QString& query, int cou
   // Парсим ответ
   return parseResponse(engine, data, query, count);
 }
-

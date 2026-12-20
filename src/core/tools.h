@@ -1,4 +1,5 @@
 #pragma once
+#include "web-search.h"
 #include "search-engine.h"
 #include <QString>
 #include <QStringList>
@@ -23,11 +24,6 @@ const ToolDefinition kReadFileTool = {
     "CRITICAL: Stop generating immediately after </tool_call>."
 };
 
-inline QString toolInstruction(const ToolDefinition& t) {
-  return (t.name == "search_web") ? searchWebInstruction() : t.instruction;
-}
-
-
 // search_web - инструкция формируется динамически
 inline QString searchWebInstruction() {
   auto engines = SearchEngineStore::load();
@@ -48,6 +44,10 @@ inline QString searchWebInstruction() {
     "4. Provide final answer AFTER </think>.\n"
     "CRITICAL: Stop generating immediately after </tool_call>."
   ).arg(engine.name);
+}
+
+inline QString toolInstruction(const ToolDefinition& t) {
+  return (t.name == "search_web") ? searchWebInstruction() : t.instruction;
 }
 
 const ToolDefinition kSearchWebTool = {

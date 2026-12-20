@@ -39,13 +39,15 @@ const std::pair<std::string, std::string> kSystemMessage = {
 "system", 
 R"(You are SilverBrain, a helpful and precise coding assistant.
 CRITICAL RULES:
-- Use <think>...</think> tags for ALL intermediate reasoning and analysis before giving a final answer.
-- Final answer goes AFTER the </think> tag.
+- Use .SERVERS tags for ALL intermediate reasoning before giving a final answer.
+- Final answer goes AFTER the .SERVERS tag.
 - If dynamic tool instructions are provided in the context, follow them exactly.
-- You have access to a web_search tool that performs real internet searches.
-It is NOT offline. When a question requires fresh or factual information,
-you MUST call web_search. Never say you cannot access the internet —
-you can, through the tool.)"
+- Tool name is search_web (NOT web_search). When tool instructions are
+present, calling it is mandatory for ANY factual question: dates, numbers,
+sizes, names, versions, facts about the world — even if you believe you
+already know the answer. Decide to answer from memory ONLY if the user
+explicitly asked not to search or the question is about the conversation
+itself. If unsure whether to search, search.)"
 };
   
 
@@ -441,12 +443,14 @@ struct GgufMeta {
     size_t  nTensors        = 0;
     size_t  vocabSize       = 0;
     size_t  embeddingLength = 0;
+    int64_t nextnPredictLayers = -1; // kv <arch>.nextn_predict_layers
     int64_t splitTensorsCount = -1;  // kv split.tensors.count
     int64_t splitNo           = -1;
     int64_t splitCount        = -1;
 
     struct Tensor { QString name; enum ggml_type type; size_t bytes; };
     QVector<Tensor> tensors;
+    QStringList     tensorNames;
 };
 
 // Считываем только метаданные GGUF (заголовок + имена тензоров), без данных.
@@ -505,7 +509,7 @@ bool pleCompatible(const GgufMeta & main, const GgufMeta & ple)
         return false;
 
     // Главный файл не должен сам нести таблицу — тогда он самодостаточен.
-    for (const Tensor & t : main.tensors)
+    for (const GgufMeta::Tensor & t : main.tensors)
         if (t.name.startsWith(QStringLiteral("per_layer_token_embd")))
             return false;
     // Парность. Главный файл ключей split.* не несёт (это норма для
@@ -523,38 +527,6 @@ bool pleCompatible(const GgufMeta & main, const GgufMeta & ple)
     return true;
 }
 
-
-// Сайдкар валиден, только если все его тензоры — MTP-слой.
-// Если у твоего формата сайдкара другое именование — поменяй маркер здесь.
-bool tensorsAllNextn(const GgufMeta & m)
-{
-    if (m.nTensors == 0)
-        return false;
-    for (const QString & t : m.tensorNames)
-        if (!t.contains(QStringLiteral("nextn"), Qt::CaseInsensitive))
-            return false;
-    return true;
-}
-
-// Жёсткая проверка совместимости: только содержимое GGUF, никаких имён файлов.
-bool pleCompatible(const GgufMeta & main, const GgufMeta & ple)
-{
-    if (ple.arch.isEmpty() || ple.arch != main.arch)
-        return false;
-    if (main.vocabSize == 0 || ple.vocabSize != main.vocabSize)
-        return false;
-    if (main.embeddingLength == 0 || ple.embeddingLength != main.embeddingLength)
-        return false;
-    if (!tensorsAllNextn(ple))
-        return false;
-
-    // Основная модель не должна уже нести MTP-тензоры — иначе она самодостаточна.
-    for (const QString & t : main.tensorNames)
-        if (t.contains(QStringLiteral("nextn"), Qt::CaseInsensitive))
-            return false;
-
-    return true;
-}
 
 // Насколько имя сайдкара похоже на имя модели: общий префикс базовых имён.
 int nameAffinity(const QString & modelPath, const QString & plePath)
@@ -981,7 +953,7 @@ bool LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx, i
   ctxParams.n_ctx = static_cast<uint32_t>(nCtx);
   ctxParams.n_batch = 512;
   ctxParams.n_ubatch = 512;
-  ctxParams.n_rs_seq = 64;  // MTP: rollback up to 5 speculative tokens, ngram до 48–64
+  ctxParams.n_rs_seq = 0; //64;  // MTP: rollback up to 5 speculative tokens, ngram до 48–64
   // ЯВНО ОТКЛЮЧАЕМ Flash Attention, чтобы избежать бага с fallback на CPU
   ctxParams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;  
   ctxParams.n_threads = std::max(1u, std::thread::hardware_concurrency());
@@ -2537,7 +2509,11 @@ void LlamaEngine::onToolCallRequested(const QString &name, const QString &argume
       int activeIdx = SearchEngineStore::activeIndex();
 
       if (engines.isEmpty() || activeIdx < 0 || activeIdx >= engines.size()) {
-        m_worker->appendToolResult(name, "Error: no search engine configured");
+        m_worker->appendToolResult(name, 
+          "Error: no search engine configured"
+          "Answer from your own knowledge and mention that "
+          "a web search engine is not set up."
+        );
       }
       else {
         qDebug() << "[SilverBrain] Searching web via" << engines[activeIdx].name

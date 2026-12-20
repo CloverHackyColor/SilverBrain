@@ -38,6 +38,20 @@ public:
         }
     }
 
+    // UINT64 с допущением i32/i64/u32 — для embedding_length и подобных.
+    std::optional<uint64_t> u64Loose(const char * key) const {
+        const int id = m_ctx ? gguf_find_key(m_ctx, key) : -1;
+        if (id == -1) return std::nullopt;
+        switch (gguf_get_kv_type(m_ctx, id)) {
+        case GGUF_TYPE_UINT64: return gguf_get_val_u64(m_ctx, id);
+        case GGUF_TYPE_INT64:  return uint64_t(gguf_get_val_i64(m_ctx, id));
+        case GGUF_TYPE_UINT32: return uint64_t(gguf_get_val_u32(m_ctx, id));
+        case GGUF_TYPE_INT32:  return uint64_t(gguf_get_val_i32(m_ctx, id));
+        default: return std::nullopt;
+        }
+    }
+
+
     std::optional<std::string> str(const char * key) const {
         const int id = m_ctx ? gguf_find_key(m_ctx, key) : -1;
         if (id == -1 || gguf_get_kv_type(m_ctx, id) != GGUF_TYPE_STRING)
