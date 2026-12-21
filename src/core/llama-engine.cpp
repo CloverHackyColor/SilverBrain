@@ -953,7 +953,7 @@ bool LlamaWorker::load(const QString &modelPath, QString mmprojPath, int nCtx, i
   ctxParams.n_ctx = static_cast<uint32_t>(nCtx);
   ctxParams.n_batch = 512;
   ctxParams.n_ubatch = 512;
-  ctxParams.n_rs_seq = 0; //64;  // MTP: rollback up to 5 speculative tokens, ngram до 48–64
+  ctxParams.n_rs_seq = 64;  // MTP: rollback up to 5 speculative tokens, ngram до 48–64
   // ЯВНО ОТКЛЮЧАЕМ Flash Attention, чтобы избежать бага с fallback на CPU
   ctxParams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;  
   ctxParams.n_threads = std::max(1u, std::thread::hardware_concurrency());
@@ -1259,6 +1259,9 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
 
         common_speculative_begin(spec, seq_id, prompt_tokens);
 
+        qDebug() << "[FLOWDBG] AFTER speculative_begin\n";
+
+
         llama_tokens draft;
         int n_past = hasImage
             ? static_cast<int>(usedTokens(context)) - 1   // позиция последнего текстового токена
@@ -1272,8 +1275,18 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             llama_memory_seq_rm(llama_get_memory(context), seq_id, n_past, -1);
         }
     
+        qDebug() <<
+          "[FLOWDBG] BEFORE while: nGen=" << nGen << "max =" << kMaxNewTokens << "stop ="
+          << (int)stopRequested.load() << "finish =" << (int)finish_requested;
+
         
         while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested) {
+
+            //fprintf(stderr,
+            //  "[FLOWDBG] ENTER while: nGen=%d stop=%d finish=%d\n",
+            //  nGen, (int)stopRequested.load(), (int)finish_requested);
+            //fflush(stderr);
+
             const int32_t rsBudget = llama_n_rs_seq(context) - 2;
             int n_draft_max = std::max(
                 std::min({nCtx - n_past - 2, kMaxNewTokens - nGen - 1, rsBudget}), 0
@@ -1287,6 +1300,11 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 mem_dft = llama_get_memory(spec_init->context());
                 dft_pos_max_before = llama_memory_seq_pos_max(mem_dft, seq_id);
             }
+
+            qDebug() <<
+              "[FLOWDBG] BEFORE draft: n_draft_max=" << n_draft_max << "n_past ="
+              << n_past << "id_last=" << (int)id_last << "draft_size = " << draft.size();
+
             common_speculative_draft(spec);
             
             // Откатываем draft-KV к состоянию до генерации черновика
@@ -1328,6 +1346,17 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             auto accepted_ids = common_sampler_sample_and_accept_n(
                 sampler, context, idxs, draft, false);
 
+            qDebug() << "[VERIFYDBG] accepted_ids.size() =" << accepted_ids.size();
+
+            for (size_t i = 0; i < accepted_ids.size(); ++i) {
+              const llama_token tok = accepted_ids[i];
+
+              qDebug() << "[VERIFYDBG] token[" << i << "] =" << tok
+                << "piece =" << QString::fromStdString(
+                  common_token_to_piece(context, tok))
+                << "EOG =" << llama_vocab_is_eog(vocab, tok);
+            }
+
             if (accepted_ids.empty()) {
                 emit generationError(QStringLiteral("No tokens accepted in speculative step"));
                 return;
@@ -1341,10 +1370,29 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 prompt_tokens.push_back(id_last);
                 id_last = accepted_ids[i];
 
-                if (handleAcceptedToken(id_last, full, pending, nGen)) {
-                    finish_requested = true;
-                    break;
+                qDebug() << "[VERIFYDBG] handleAcceptedToken:"
+                  << "id_last =" << id_last
+                  << "nGen before =" << nGen
+                  << "full.size =" << full.size();
+
+                //if (handleAcceptedToken(id_last, full, pending, nGen)) {
+                //    finish_requested = true;
+                //    break;
+                //}
+                
+                const bool token_finished =
+                  handleAcceptedToken(id_last, full, pending, nGen);
+
+                qDebug() << "[VERIFYDBG] handleAcceptedToken returned:"
+                  << token_finished
+                  << "nGen after =" << nGen
+                  << "full.size =" << full.size();
+
+                if (token_finished) {
+                  finish_requested = true;
+                  break;
                 }
+
                     // Быстрая проверка: есть ли '{' в последних 50 символах?
                 if (!toolCallPossible && full.size() > 0) {
                     // Проверяем только последний токен
@@ -1375,26 +1423,65 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             n_past += static_cast<int>(accepted_ids.size()) - 1;
             draft.clear();
 
+            qDebug() << "[FLOWDBG] AFTER accepted:"
+              << "accepted=" << accepted_ids.size()
+              << "n_past=" << n_past
+              << "nGen=" << nGen
+              << "stop=" << stopRequested.load()
+              << "finish=" << finish_requested;
+
             // Удаляем из KV cache отвергнутые токены.
             auto * mem_tgt = llama_get_memory(context);
-            if (!llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1)) {
+
+            qDebug() << "[FLOWDBG] TARGET BEFORE ROLLBACK:"
+              << "n_past=" << n_past
+              << "seq=" << seq_id
+              << "pos_min=" << llama_memory_seq_pos_min(mem_tgt, seq_id)
+              << "pos_max=" << llama_memory_seq_pos_max(mem_tgt, seq_id)
+              << "usedTokens=" << usedTokens(context);
+
+            const bool tgt_rm = llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1);
+
+            qDebug() << "[FLOWDBG] TARGET AFTER ROLLBACK:"
+              << "result=" << tgt_rm
+              << "pos_min=" << llama_memory_seq_pos_min(mem_tgt, seq_id)
+              << "pos_max=" << llama_memory_seq_pos_max(mem_tgt, seq_id);
+
+            if (!tgt_rm) {
               if constexpr (kDebugTokens) {
                 qWarning() << "[SilverBrain] Target rollback REFUSED at n_past ="
-                           << n_past << ", n_rs_seq =" << llama_n_rs_seq(context)
-                           << "- stopping generation to avoid corrupted state";
+                  << n_past << ", n_rs_seq =" << llama_n_rs_seq(context)
+                  << "- stopping generation to avoid corrupted state";
               }
               break;
             }
+
             if (spec_init && spec_init->context()) {
-                auto * mem_dft = llama_get_memory(spec_init->context());
-                if (!llama_memory_seq_rm(mem_dft, seq_id, n_past, -1)) {
-                  if constexpr (kDebugTokens) {
-                    qWarning() << "[SilverBrain] Draft rollback REFUSED at n_past =" << n_past;
-                  }
+              auto* mem_dft = llama_get_memory(spec_init->context());
+
+              const bool draft_rb = llama_memory_seq_rm(
+                mem_dft, seq_id, n_past, -1
+              );
+
+              qDebug() << "[FLOWDBG] DRAFT ROLLBACK:"
+                << "result=" << draft_rb
+                << "pos_max=" << llama_memory_seq_pos_max(mem_dft, seq_id);
+
+              if (!draft_rb) {
+                if constexpr (kDebugTokens) {
+                  qWarning() << "[SilverBrain] Draft rollback REFUSED at n_past =" << n_past;
                 }
+              }
             }
 
             emitGenerationStats(nGen, genStart);
+
+            qDebug() << "[FLOWDBG] END ITERATION:"
+              << "nGen=" << nGen
+              << "n_past=" << n_past
+              << "stop=" << stopRequested.load()
+              << "finish=" << finish_requested;
+
         } // while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested)
         if constexpr (kDebugTokens) {
           qDebug() << "[SilverBrain] Speculative decoding completed. Generated" << nGen << "tokens";
