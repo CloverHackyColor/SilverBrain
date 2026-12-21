@@ -8,6 +8,7 @@ public:
   // Выполняет поиск через указанный движок
   // Возвращает отформатированный текст для добавления в историю как "tool"
   static QString run(const SearchEngine& engine, const QString& query, int count);
+  static QString runWithFallback(const QString& query, int count);
 private:
   // Парсинг ответа от поискового движка
   static QString parseResponse(const SearchEngine& engine, const QByteArray& data,

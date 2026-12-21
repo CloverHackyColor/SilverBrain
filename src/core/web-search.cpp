@@ -205,7 +205,6 @@ QString WebSearch::run(const SearchEngine& engine, const QString& query, int cou
     reply = nam.get(req);
   }
 
-
   // Синхронное ожидание с двумя таймаутами:
   // 15 с — бездействие (transferTimeout на запросе),
   // 16 с — общий бюджет на весь запрос (запасной предохранитель)
@@ -229,3 +228,51 @@ QString WebSearch::run(const SearchEngine& engine, const QString& query, int cou
   // Парсим ответ
   return parseResponse(engine, data, query, count);
 }
+
+// Неудачный результат: ошибка сети или пустая выдача.
+static bool searchFailed(const QString& res) {
+  return res.startsWith(QStringLiteral("Error:"))
+    || res.startsWith(QStringLiteral("No results"));
+}
+
+QString WebSearch::runWithFallback(const QString& query, int count) {
+  QVector<SearchEngine> engines = SearchEngineStore::load();
+
+  // Порядок обхода: активный движок первым, дальше по списку.
+  int start = 0;
+  if (!engines.isEmpty()) {
+    const int ai = SearchEngineStore::activeIndex();
+    start = (ai >= 0 && ai < engines.size()) ? ai : 0; // невалидный индекс → первый
+  }
+  else {
+    // Движков нет — встроенные пресеты без ключей.
+    for (const auto& p : SearchPresets::all())
+      if (!p.urlTemplate.contains(QStringLiteral("{key}"))
+        && !p.bodyTemplate.contains(QStringLiteral("{key}"))
+        && !p.headers.join(' ').contains(QStringLiteral("{key}")))
+        engines.append(p);
+    if (engines.isEmpty()) {
+      qWarning() << "[SilverBrain] web-search: no engines and no keyless presets";
+      return QStringLiteral("Error: no search engine configured. "
+        "Answer from your own knowledge and mention that a search engine is not set up.");
+    }
+    qDebug() << "[SilverBrain] web-search: no configured engines,"
+      "falling back to keyless presets:" << engines.size();
+  }
+
+  QString last;
+  for (int i = 0; i < engines.size(); ++i) {
+    const int idx = (start + i) % engines.size();
+    qDebug() << "[SilverBrain] web-search: trying engine" << engines[idx].name;
+    const QString res = run(engines[idx], query, count);
+    if (!searchFailed(res))
+      return res;
+    qWarning() << "[SilverBrain] web-search:" << engines[idx].name
+      << "failed:" << res.left(120);
+    last = res;
+  }
+
+  return QStringLiteral("Error: all %1 engines returned no results or failed. "
+    "Last: ").arg(engines.size()) + last.left(120);
+}
+

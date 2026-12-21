@@ -2605,7 +2605,8 @@ void LlamaEngine::onToolCallRequested(const QString &name, const QString &argume
       else {
         qDebug() << "[SilverBrain] Searching web via" << engines[activeIdx].name
           << "for:" << query;
-        QString result = WebSearch::run(engines[activeIdx], query, maxResults);
+//        QString result = WebSearch::run(engines[activeIdx], query, maxResults);
+        QString result = WebSearch::runWithFallback(query, maxResults);
         m_worker->appendToolResult(name, result);
       }
     }

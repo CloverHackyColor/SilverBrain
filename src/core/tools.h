@@ -27,14 +27,24 @@ const ToolDefinition kReadFileTool = {
 // search_web - инструкция формируется динамически
 inline QString searchWebInstruction() {
   auto engines = SearchEngineStore::load();
-  int activeIdx = SearchEngineStore::activeIndex();
+  int idx = 0;
 
-  if (engines.isEmpty() || activeIdx < 0 || activeIdx >= engines.size()) {
-    return "TOOL search_web is NOT configured. Ask the user to add a search engine in settings.";
+  QString engineNote;
+  if (engines.isEmpty()) {
+    engineNote = QStringLiteral(
+      "No user-configured engines. Built-in fallback engines "
+      "(keyless) will be tried automatically.");
+  }
+  else {
+    const int activeIdx = SearchEngineStore::activeIndex();
+    idx = (activeIdx >= 0 && activeIdx < engines.size()) ? activeIdx : 0;
+    engineNote = QStringLiteral(
+      "ACTIVE SEARCH ENGINE: %1. If it returns no results or fails, "
+      "the system automatically retries other engines — "
+      "just call the tool once.").arg(engines[idx].name);
   }
 
-  const auto& engine = engines[activeIdx];
-  return QStringLiteral(
+  QString base = QStringLiteral(
     "DYNAMIC TOOL AVAILABLE: search_web(query: str, max_results: int = 5).\n"
     "ACTIVE SEARCH ENGINE: %1\n"
     "MANDATORY WORKFLOW:\n"
@@ -43,7 +53,9 @@ inline QString searchWebInstruction() {
     "3. If you need more info, call search_web again with refined query.\n"
     "4. Provide final answer AFTER </think>.\n"
     "CRITICAL: Stop generating immediately after </tool_call>."
-  ).arg(engine.name);
+  ).arg(engines[idx].name);
+
+  return base + engineNote;
 }
 
 inline QString toolInstruction(const ToolDefinition& t) {

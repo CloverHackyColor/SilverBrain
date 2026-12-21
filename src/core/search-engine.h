@@ -67,13 +67,27 @@ struct SearchEngine {
 namespace SearchPresets {
   inline QVector<SearchEngine> all() {
     QVector<SearchEngine> v;
-
-    {   // SearXNG Ч любой публичный инстанс или свой
+    {   // Yandex Search API v2 (Yandex Cloud) — нужны API-ключ и folderId каталога
       SearchEngine e;
-      e.name = "SearXNG";
-      e.urlTemplate = "https://searx.be/search?q={query}&format=json";
+      e.name = "Yandex Search API v2";
+      e.urlTemplate = "https://searchapi.api.cloud.yandex.net/v2/web/search";
+      e.method = "POST";
+      e.headers << "Content-Type: application/json" << "Authorization: Api-Key {key}";
+      e.bodyTemplate =
+        R"({"query":{"searchType":"SEARCH_TYPE_RU","queryText":"{query}"},)"
+        R"("folderId":"{folderId}","responseFormat":"FORMAT_XML","pagesCount":1})";
+      e.format = "xml";          // внутри rawData — XML формата yandexsearch
+      e.base64Response = true;   // снаружи — JSON-конверт с Base64
+      v << e;
+    }
+    {   // Wikipedia (ru)  часто достаточно
+      SearchEngine e;
+      e.name = "Wikipedia (ru)";
+      e.urlTemplate = "https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch={query}&srlimit={count}&format=json";
       e.format = "json";
-      e.jsonResultsPath = "results";
+      e.jsonResultsPath = "query.search";
+      e.jsonTitle = "title";
+      e.jsonSnippet = "snippet";
       v << e;
     }
     {   // DuckDuckGo Lite Ч HTML, без ключа
@@ -86,6 +100,15 @@ namespace SearchPresets {
 
       v << e;
     }
+    {   // SearXNG Ч любой публичный инстанс или свой
+      SearchEngine e;
+      e.name = "SearXNG";
+      e.urlTemplate = "https://searx.be/search?q={query}&format=json";
+      e.format = "json";
+      e.jsonResultsPath = "results";
+      v << e;
+    }
+
     {   // Brave Search Ч нужен ключ
       SearchEngine e;
       e.name = "Brave Search";
@@ -108,29 +131,6 @@ namespace SearchPresets {
       e.format = "json";
       e.jsonResultsPath = "results";
       e.jsonSnippet = "content";
-      v << e;
-    }
-    {   // Wikipedia (ru)  часто достаточно
-      SearchEngine e;
-      e.name = "Wikipedia (ru)";
-      e.urlTemplate = "https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch={query}&srlimit={count}&format=json";
-      e.format = "json";
-      e.jsonResultsPath = "query.search";
-      e.jsonTitle = "title";
-      e.jsonSnippet = "snippet";
-      v << e;
-    }
-    {   // Yandex Search API v2 (Yandex Cloud) — нужны API-ключ и folderId каталога
-      SearchEngine e;
-      e.name = "Yandex Search API v2";
-      e.urlTemplate = "https://searchapi.api.cloud.yandex.net/v2/web/search";
-      e.method = "POST";
-      e.headers << "Content-Type: application/json" << "Authorization: Api-Key {key}";
-      e.bodyTemplate =
-        R"({"query":{"searchType":"SEARCH_TYPE_RU","queryText":"{query}"},)"
-        R"("folderId":"{folderId}","responseFormat":"FORMAT_XML","pagesCount":1})";
-      e.format = "xml";          // внутри rawData — XML формата yandexsearch
-      e.base64Response = true;   // снаружи — JSON-конверт с Base64
       v << e;
     }
     return v;
