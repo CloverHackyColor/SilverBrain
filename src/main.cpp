@@ -7,6 +7,7 @@
 #include "core/llama-engine.h"
 #include "core/silverbrain-engine.h"
 #include "core/embedding-engine.h"
+#include "core/search-engine.h"
 
 /*
 SilverBrain/
@@ -35,7 +36,49 @@ SilverBrain/
 
 */
 
-int main(int argc, char *argv[]) {
+static void seedDefaultSearchEngine() {
+    QSettings s;
+    if (s.contains("search/engines"))
+        return; // уже настроено — не трогаем
+
+    for (const auto & e : SearchPresets::all())
+        if (e.name == QStringLiteral("Wikipedia (ru)")) {
+            SearchEngineStore::save({ e });
+            SearchEngineStore::setActiveIndex(0);
+            qDebug() << "[SilverBrain] Seeded default search engine:" << e.name;
+            return;
+        }
+}
+
+static void setYandexFirst(const QString & apiKey, const QString & folderId) {
+    auto list = SearchEngineStore::load();
+
+    // Убираем Yandex, если уже добавлен, — чтобы не плодить дубли.
+    for (int i = 0; i < list.size(); ++i)
+        if (list[i].name == QStringLiteral("Yandex Search API v2"))
+            list.removeAt(i--);
+
+    // Берём пресет и вписываем креденшелы.
+    for (const auto & p : SearchPresets::all())
+        if (p.name == QStringLiteral("Yandex Search API v2")) {
+            SearchEngine e = p;
+            e.apiKey = apiKey;
+            e.folderId = folderId;
+            list.prepend(e);          // №1 в списке
+            break;
+        }
+
+    SearchEngineStore::save(list);
+    SearchEngineStore::setActiveIndex(0);
+    qDebug() << "[SilverBrain] Yandex set as active search engine";
+}
+
+
+
+int main(int argc, char *argv[]) 
+{
+    QCoreApplication::setOrganizationName("CloverHackyColor");
+    QCoreApplication::setApplicationName("SilverBrain");
     qputenv("QT_QUICK_CONTROLS_STYLE", QByteArrayLiteral("Fusion"));
     QGuiApplication app(argc, argv);
     //QQuickStyle::setStyle(QStringLiteral("Fusion"));
@@ -45,6 +88,7 @@ int main(int argc, char *argv[]) {
     EmbeddingEngine *embeddingEngine = new EmbeddingEngine(&app);
     ChatModel *chatModel = new ChatModel(&app);
     SilverBrainEngine *silverBrain = new SilverBrainEngine(llamaEngine, embeddingEngine, &app);
+    seedDefaultSearchEngine();
     
     engine.rootContext()->setContextProperty("llamaEngine", llamaEngine);
     engine.rootContext()->setContextProperty("chatModel", chatModel);
