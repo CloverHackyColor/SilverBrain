@@ -21,6 +21,7 @@ set(GGML_METAL_SHADER_DEBUG OFF CACHE BOOL "" FORCE)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC ON)
 
 # QT NAMES говорит: искать Qt6, если нет — Qt5. QT_VERSION_MAJOR определится
 # автоматически из найденной версии
@@ -121,6 +122,7 @@ add_executable(SilverBrain
     src/core/gguf-helper.h
     src/core/silverbrain-engine.h
     src/core/silverbrain-engine.cpp
+    src/core/search-settings.h
     src/core/web-search.cpp      
     src/core/web-fetch.cpp      
      src/core/tools.h           

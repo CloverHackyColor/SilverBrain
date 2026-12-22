@@ -12,6 +12,19 @@ ApplicationWindow {
     property string selectedModelPath: ""
     property bool indexAfterEmbeddingLoad: false
 
+		// ── Web settings: оверлей поверх окна ──
+    property bool showWebSettings: false
+
+    Loader {
+        id: webSettingsLoader
+        active: false                      // создаётся по запросу
+        source: "WebSettingsPage.qml"
+        anchors.fill: parent
+        visible: showWebSettings
+        z: 100                             // поверх чата и панели
+    }
+
+
 // ── File dialogs ──
     // Универсальная функция для получения локального пути из QML FileDialog
     // Работает в Qt 5.15, Qt 6, Windows, macOS, Linux
@@ -424,10 +437,29 @@ ApplicationWindow {
 									silverBrain.clearHistory()
 								}
 							}
-						}
-						
+						}						
 					}
 				}
+				Button {
+						text: qsTr("Web settings")
+						Layout.fillWidth: true
+						background: Rectangle {
+								radius: 6
+								color: parent.enabled ? (parent.hovered ? "#d8d4cc" : "#e7e4de") : "#f0eeea"
+						}
+						contentItem: Text {
+								text: parent.text
+								color: "#26251f"
+								horizontalAlignment: Text.AlignHCenter
+						}
+						onClicked: {
+								if (!webSettingsLoader.active)
+										webSettingsLoader.active = true
+								showWebSettings = true
+						}
+				}
+
+
 				Item { Layout.fillHeight: true }   // распорка прижимает всё вверх
 			}
 

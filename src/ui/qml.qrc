@@ -3,5 +3,6 @@
         <file>qml/main.qml</file>
         <file>qml/ChatBubble.qml</file>
         <file>qml/CopyButton.qml</file>
+		<file>qml/WebSettingsPage.qml</file>
     </qresource>
 </RCC>
