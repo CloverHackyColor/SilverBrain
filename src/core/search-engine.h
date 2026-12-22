@@ -39,6 +39,7 @@ struct SearchEngine {
         {"resultsPath", jsonResultsPath}, {"title", jsonTitle},
         {"urlField", jsonUrl}, {"snippet", jsonSnippet},
         {"htmlBlockRe", htmlBlockRe},
+        {"folderId", folderId},    
         {"base64", base64Response}
     };
   }

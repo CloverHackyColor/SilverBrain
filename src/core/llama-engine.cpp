@@ -1259,7 +1259,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
 
         common_speculative_begin(spec, seq_id, prompt_tokens);
 
-        qDebug() << "[FLOWDBG] AFTER speculative_begin\n";
+     //   qDebug() << "[FLOWDBG] AFTER speculative_begin\n";
 
 
         llama_tokens draft;
@@ -1275,9 +1275,9 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             llama_memory_seq_rm(llama_get_memory(context), seq_id, n_past, -1);
         }
     
-        qDebug() <<
-          "[FLOWDBG] BEFORE while: nGen=" << nGen << "max =" << kMaxNewTokens << "stop ="
-          << (int)stopRequested.load() << "finish =" << (int)finish_requested;
+        // qDebug() <<
+        //   "[FLOWDBG] BEFORE while: nGen=" << nGen << "max =" << kMaxNewTokens << "stop ="
+        //   << (int)stopRequested.load() << "finish =" << (int)finish_requested;
 
         
         while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested) {
@@ -1301,11 +1301,16 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 dft_pos_max_before = llama_memory_seq_pos_max(mem_dft, seq_id);
             }
 
-            qDebug() <<
-              "[FLOWDBG] BEFORE draft: n_draft_max=" << n_draft_max << "n_past ="
-              << n_past << "id_last=" << (int)id_last << "draft_size = " << draft.size();
+            // qDebug() <<
+            //   "[FLOWDBG] BEFORE draft: n_draft_max=" << n_draft_max << "n_past ="
+            //   << n_past << "id_last=" << (int)id_last << "draft_size = " << draft.size();
 
             common_speculative_draft(spec);
+
+            // qDebug() << "[FLOWDBG] AFTER draft:"
+            //   << "draft_size=" << draft.size()
+            //   << "n_draft_max=" << n_draft_max
+            //   << "n_past=" << n_past;
             
             // Откатываем draft-KV к состоянию до генерации черновика
             if (spec_init && dft_pos_max_before >= 0) {
@@ -1349,12 +1354,27 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             qDebug() << "[VERIFYDBG] accepted_ids.size() =" << accepted_ids.size();
 
             for (size_t i = 0; i < accepted_ids.size(); ++i) {
-              const llama_token tok = accepted_ids[i];
+              const llama_token id = accepted_ids[i];
 
-              qDebug() << "[VERIFYDBG] token[" << i << "] =" << tok
-                << "piece =" << QString::fromStdString(
-                  common_token_to_piece(context, tok))
-                << "EOG =" << llama_vocab_is_eog(vocab, tok);
+              char piece[256] = {};
+              const int n = llama_token_to_piece(
+                  vocab, id, piece, sizeof(piece), 0, true
+              );
+
+              const char * token_text = llama_vocab_get_text(vocab, id);
+              const auto token_attr = llama_vocab_get_attr(vocab, id);
+
+              if (i < 10) {
+                qDebug() << "[TOKENDBG]"
+                      << "id=" << id
+                      << "text=" << (token_text ? token_text : "<null>")
+                      << "attr=" << static_cast<int>(token_attr)
+                      << "control=" << ((token_attr & LLAMA_TOKEN_ATTR_CONTROL) != 0)
+                      << "unused=" << ((token_attr & LLAMA_TOKEN_ATTR_UNUSED) != 0)
+                      << "byte=" << ((token_attr & LLAMA_TOKEN_ATTR_BYTE) != 0)
+                      << "EOG=" << llama_vocab_is_eog(vocab, id);
+              }
+
             }
 
             if (accepted_ids.empty()) {
@@ -1370,23 +1390,18 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 prompt_tokens.push_back(id_last);
                 id_last = accepted_ids[i];
 
-                qDebug() << "[VERIFYDBG] handleAcceptedToken:"
-                  << "id_last =" << id_last
-                  << "nGen before =" << nGen
-                  << "full.size =" << full.size();
-
-                //if (handleAcceptedToken(id_last, full, pending, nGen)) {
-                //    finish_requested = true;
-                //    break;
-                //}
+                // qDebug() << "[VERIFYDBG] handleAcceptedToken:"
+                //   << "id_last =" << id_last
+                //   << "nGen before =" << nGen
+                //   << "full.size =" << full.size();
                 
                 const bool token_finished =
                   handleAcceptedToken(id_last, full, pending, nGen);
 
-                qDebug() << "[VERIFYDBG] handleAcceptedToken returned:"
-                  << token_finished
-                  << "nGen after =" << nGen
-                  << "full.size =" << full.size();
+                // qDebug() << "[VERIFYDBG] handleAcceptedToken returned:"
+                //   << token_finished
+                //   << "nGen after =" << nGen
+                //   << "full.size =" << full.size();
 
                 if (token_finished) {
                   finish_requested = true;
@@ -1423,29 +1438,29 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             n_past += static_cast<int>(accepted_ids.size()) - 1;
             draft.clear();
 
-            qDebug() << "[FLOWDBG] AFTER accepted:"
-              << "accepted=" << accepted_ids.size()
-              << "n_past=" << n_past
-              << "nGen=" << nGen
-              << "stop=" << stopRequested.load()
-              << "finish=" << finish_requested;
+            // qDebug() << "[FLOWDBG] AFTER accepted:"
+            //   << "accepted=" << accepted_ids.size()
+            //   << "n_past=" << n_past
+            //   << "nGen=" << nGen
+            //   << "stop=" << stopRequested.load()
+            //   << "finish=" << finish_requested;
 
             // Удаляем из KV cache отвергнутые токены.
             auto * mem_tgt = llama_get_memory(context);
 
-            qDebug() << "[FLOWDBG] TARGET BEFORE ROLLBACK:"
-              << "n_past=" << n_past
-              << "seq=" << seq_id
-              << "pos_min=" << llama_memory_seq_pos_min(mem_tgt, seq_id)
-              << "pos_max=" << llama_memory_seq_pos_max(mem_tgt, seq_id)
-              << "usedTokens=" << usedTokens(context);
+            // qDebug() << "[FLOWDBG] TARGET BEFORE ROLLBACK:"
+            //   << "n_past=" << n_past
+            //   << "seq=" << seq_id
+            //   << "pos_min=" << llama_memory_seq_pos_min(mem_tgt, seq_id)
+            //   << "pos_max=" << llama_memory_seq_pos_max(mem_tgt, seq_id)
+            //   << "usedTokens=" << usedTokens(context);
 
             const bool tgt_rm = llama_memory_seq_rm(mem_tgt, seq_id, n_past, -1);
 
-            qDebug() << "[FLOWDBG] TARGET AFTER ROLLBACK:"
-              << "result=" << tgt_rm
-              << "pos_min=" << llama_memory_seq_pos_min(mem_tgt, seq_id)
-              << "pos_max=" << llama_memory_seq_pos_max(mem_tgt, seq_id);
+            // qDebug() << "[FLOWDBG] TARGET AFTER ROLLBACK:"
+            //   << "result=" << tgt_rm
+            //   << "pos_min=" << llama_memory_seq_pos_min(mem_tgt, seq_id)
+            //   << "pos_max=" << llama_memory_seq_pos_max(mem_tgt, seq_id);
 
             if (!tgt_rm) {
               if constexpr (kDebugTokens) {
@@ -1463,9 +1478,9 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 mem_dft, seq_id, n_past, -1
               );
 
-              qDebug() << "[FLOWDBG] DRAFT ROLLBACK:"
-                << "result=" << draft_rb
-                << "pos_max=" << llama_memory_seq_pos_max(mem_dft, seq_id);
+              // qDebug() << "[FLOWDBG] DRAFT ROLLBACK:"
+              //   << "result=" << draft_rb
+              //   << "pos_max=" << llama_memory_seq_pos_max(mem_dft, seq_id);
 
               if (!draft_rb) {
                 if constexpr (kDebugTokens) {
@@ -1476,11 +1491,11 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
 
             emitGenerationStats(nGen, genStart);
 
-            qDebug() << "[FLOWDBG] END ITERATION:"
-              << "nGen=" << nGen
-              << "n_past=" << n_past
-              << "stop=" << stopRequested.load()
-              << "finish=" << finish_requested;
+            // qDebug() << "[FLOWDBG] END ITERATION:"
+            //   << "nGen=" << nGen
+            //   << "n_past=" << n_past
+            //   << "stop=" << stopRequested.load()
+            //   << "finish=" << finish_requested;
 
         } // while (nGen < kMaxNewTokens && !stopRequested.load() && !finish_requested)
         if constexpr (kDebugTokens) {
