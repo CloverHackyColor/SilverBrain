@@ -8,7 +8,9 @@ ApplicationWindow {
     width: 1280
     height: 800
     title: "Silver Brain"
-    color: "#f6f5f2"
+	palette: Theme.palette
+    color: palette.window 
+    //color: "#f6f5f2"
     property string selectedModelPath: ""
     property bool indexAfterEmbeddingLoad: false
 
@@ -440,25 +442,38 @@ ApplicationWindow {
 						}						
 					}
 				}
-				Button {
-						text: qsTr("Web settings")
-						Layout.fillWidth: true
-						background: Rectangle {
-								radius: 6
-								color: parent.enabled ? (parent.hovered ? "#d8d4cc" : "#e7e4de") : "#f0eeea"
-						}
-						contentItem: Text {
-								text: parent.text
-								color: "#26251f"
-								horizontalAlignment: Text.AlignHCenter
-						}
-						onClicked: {
-								if (!webSettingsLoader.active)
-										webSettingsLoader.active = true
-								showWebSettings = true
-						}
-				}
+				// ── Группа 5: Инструменты ───────────────────────────────────
+				GroupBox {
+					title: "Tools"
+					Layout.fillWidth: true
+					contentItem: ColumnLayout {
+						spacing: 6
 
+						Button {
+							Layout.fillWidth: true
+							text: qsTr("Web")
+							enabled: !silverBrain.busy && !silverBrain.loading
+							onClicked: {
+								if (!webSettingsLoader.active)
+									webSettingsLoader.active = true
+								showWebSettings = true
+							}
+						}
+					}
+				}
+				// -- Группа 6: Внешний вид
+				GroupBox {
+					title: "Appearance"
+					Layout.fillWidth: true
+					contentItem: ColumnLayout {
+						spacing: 6
+						Switch {
+							text: qsTr("Dark theme")
+							checked: Theme.dark
+							onToggled: Theme.dark = checked
+						}
+					}
+				}
 
 				Item { Layout.fillHeight: true }   // распорка прижимает всё вверх
 			}

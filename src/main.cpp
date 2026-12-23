@@ -90,6 +90,9 @@ int main(int argc, char *argv[])
     //QQuickStyle::setStyle(QStringLiteral("Fusion"));
     QQmlApplicationEngine engine;
     qmlRegisterType<SearchSettings>("SilverBrain", 1, 0, "SearchSettings");
+	qmlRegisterSingletonType(QUrl("qrc:/qml/Theme.qml"),
+                         "SilverBrain", 1, 0, "Theme");
+
 
     LlamaEngine *llamaEngine = new LlamaEngine(&app);
     EmbeddingEngine *embeddingEngine = new EmbeddingEngine(&app);
