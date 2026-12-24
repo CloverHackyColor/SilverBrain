@@ -542,7 +542,7 @@ ApplicationWindow {
 
 									Button {
 											text: "Load model"
-											background: Rectangle { radius: 6; color: "#e7e4de" }
+//											background: Rectangle { radius: 6; /*color: "#e7e4de"*/ }
 											onClicked: {
 													if (silverBrain.busy || silverBrain.loading) {
 															console.log("Engine busy or loading")

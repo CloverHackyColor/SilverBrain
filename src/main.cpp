@@ -28,7 +28,7 @@ SilverBrain/
 │   │   ├── search-engine.h            # контроллер для поисковых систем
 │   │   ├── web-search.h/.cpp          # движок поиска по интернету
 │   │   ├── web-fetch.h/.cpp           # движок просмотра контекста из сети
-│   │   ├── MacOSThemeProvider.h/.cpp  # синхронизация темы с темой macOS
+│   │   ├── ThemeProvider.h/.cpp       # синхронизация темы с темой системы
 │   │   ├── silverbrain-engine.h/.cpp  # обёртка над llama + embedding + code-indexer + code-retriever
 │   │   └── embedding-engine.h/.cpp    # обёртка над llama.cpp для embedding
 │   └── ui/
