@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import SilverBrain 1.0
 
 Item {
     id: root
