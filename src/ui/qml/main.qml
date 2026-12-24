@@ -185,17 +185,22 @@ ApplicationWindow {
     RowLayout {
 			anchors.fill: parent
 			anchors.margins: 10
-			spacing: 12
+			spacing: 8
 
+			// ---- Левая колонка: настройки со скроллом ----
+			ScrollView {
+					id: settingsScroll
+					Layout.preferredWidth: 240   // фикс. ширина — чат не двигается
+					Layout.fillHeight: true      // на всю высоту окна
+					Layout.alignment: Qt.AlignTop
 			// ================= Панель настроек =================
 			ColumnLayout {
-				Layout.minimumWidth: 200
-				Layout.maximumWidth: 200
-				Layout.fillHeight: true
-				Layout.fillWidth: false
+//				Layout.minimumWidth: 200
+//				Layout.maximumWidth: 200
+//				Layout.fillHeight: true
+//				Layout.fillWidth: false
+				width: settingsScroll.width - 20 
 				spacing: 8
-
-			
 
 				// ── Группа 1: Модель ────────────────────────────────
 				GroupBox {
@@ -203,8 +208,6 @@ ApplicationWindow {
 					Layout.fillWidth: true
 					contentItem: ColumnLayout {
 						spacing: 6
-
-//						Label { text: "Context size"; color: "#26251f" }
 						Label { text: "Context size"; color: palette.text }
 						SpinBox {
 							id: ctxSpin
@@ -306,17 +309,7 @@ ApplicationWindow {
 								statusLabel.text = "Reloading model..."
 								silverBrain.reloadModel()
 							}
-/*
-							background: Rectangle {
-								radius: 6
-								color: parent.enabled ? (parent.hovered ? "#d8d4cc" : "#e7e4de") : "#f0eeea"
-							}
-							contentItem: Text {
-								text: parent.text
-								color: parent.enabled ? "#26251f" : "#a09d94"
-								horizontalAlignment: Text.AlignHCenter
-							}
-*/
+
 						}
 
 					}
@@ -369,7 +362,6 @@ ApplicationWindow {
 									: silverBrain.indexReady && !silverBrain.isIndexing
 									? "Project index ready"
 									: silverBrain.indexingStatus
-//							color: "#6b7280"
 							elide: Text.ElideMiddle
 						}
 						ProgressBar {
@@ -401,7 +393,6 @@ ApplicationWindow {
 							Layout.fillWidth: true
 							visible: silverBrain.speculationMode === 1 && !silverBrain.mtpAvailable
 							text: "This model has no MTP — N-gram still works"
-//							color: "#8a6d3b"
 							font.pixelSize: 11
 							wrapMode: Text.WordWrap
 						}
@@ -512,8 +503,10 @@ ApplicationWindow {
 					}
 				}
 
-				Item { Layout.fillHeight: true }   // распорка прижимает всё вверх
+//				Item { Layout.fillHeight: true }   // распорка прижимает всё вверх
 			}
+		}
+
 
 			// Разделитель
 			Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: "#d9d6cf" }
@@ -522,27 +515,28 @@ ApplicationWindow {
 			ColumnLayout {
 					Layout.fillWidth: true
 					Layout.fillHeight: true
-					spacing: 8
+					spacing: 6
 
+/*					ListView {
+							id: chatList
+							Layout.fillWidth: true
+							Layout.fillHeight: true   // занимает всё, что осталось
+							clip: true
+							model: chatModel
+							delegate: ChatBubble {}
+					}
+*/
 					RowLayout {
 									Layout.fillWidth: true
 
 									TextField {
 											id: modelPathField
 											Layout.fillWidth: true
-				/*							placeholderTextColor: "#a09d94"
-											color: "#26251f"
-											background: Rectangle {
-													radius: 6
-													color: "#ffffff"
-													border.color: "#d9d6cf"
-											} */
 											placeholderText: "Name of GGUF-model..."
 									}
 
 									Button {
 											text: "Load model"
-//											background: Rectangle { radius: 6; /*color: "#e7e4de"*/ }
 											onClicked: {
 													if (silverBrain.busy || silverBrain.loading) {
 															console.log("Engine busy or loading")

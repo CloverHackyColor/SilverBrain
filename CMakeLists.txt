@@ -353,8 +353,8 @@ if(APPLE)
     set_source_files_properties(${APP_ICON_MACOS} PROPERTIES
         MACOSX_PACKAGE_LOCATION Resources)
     target_sources(SilverBrain PRIVATE ${APP_ICON_MACOS})
-
- 
+    target_sources(SilverBrain PRIVATE src/core/ThemeProvider_mac.mm)
+    list(APPEND EXTRA_LIBS "-framework AppKit" "-framework Foundation")
 endif()
 
 # ------------------------------------------------------------------ Linux ---
@@ -367,6 +367,7 @@ target_link_libraries(SilverBrain
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::Svg
+    ${EXTRA_LIBS}
     llama-common
     mtmd 
     tree-sitter 

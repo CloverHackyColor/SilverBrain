@@ -1,11 +1,5 @@
-// MacOSThemeProvider.h
 #pragma once
 #include <QObject>
-#include <QVariant>
-
-#ifdef Q_OS_MACOS
-#import <AppKit/AppKit.h>
-#endif
 
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
@@ -24,13 +18,17 @@ public:
     ~ThemeProvider() override;
 
     bool isDark() const;
+#ifdef Q_OS_MACOS
+    void *m_observer = nullptr;
+#endif
 
 signals:
     void themeChanged();
 
-private:
+private slots:
     void refresh();
 
+private:
 #ifdef Q_OS_WIN
     bool nativeEventFilter(const QByteArray &eventType, void *message,
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -41,8 +39,16 @@ private:
 #endif
 
 #ifdef Q_OS_MACOS
-    void *m_observer = nullptr;   // id — храним как void*, чтобы не тянуть objc в заголовок
+
+    friend void macosInstallObserver(ThemeProvider *owner);
 #endif
 
     bool m_dark = false;
 };
+
+#ifdef Q_OS_MACOS
+// реализованы в ThemeProvider_mac.mm
+bool macosReadDarkMode();
+void macosInstallObserver(ThemeProvider *owner);
+void macosRemoveObserver(ThemeProvider *owner);
+#endif

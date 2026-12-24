@@ -5,9 +5,6 @@
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
-#ifdef Q_OS_MACOS
-#import <AppKit/AppKit.h>
-#endif
 
 #ifdef Q_OS_WIN
 static bool readWindowsDarkMode()
@@ -18,41 +15,24 @@ static bool readWindowsDarkMode()
 }
 #endif
 
-#ifdef Q_OS_MACOS
-static bool readMacDarkMode()
-{
-    NSString *name = [NSAppearance currentAppearance].name;
-    return [name isEqualToString:NSAppearanceNameDarkAqua];
-}
-#endif
-
 ThemeProvider::ThemeProvider(QObject *parent)
     : QObject(parent)
 {
 #ifdef Q_OS_WIN
     m_dark = readWindowsDarkMode();
     QCoreApplication::instance()->installNativeEventFilter(this);
-#endif
-
-#ifdef Q_OS_MACOS
-    m_dark = readMacDarkMode();
-    // Смена темы в macOS приходит как distributed notification —
-    // это надёжнее, чем следить за конкретным NSAppearance
-    m_observer = [[NSDistributedNotificationCenter defaultCenter]
-        addObserverForName:@"AppleInterfaceThemeChangedNotification"
-                    object:nil
-                     queue:nil
-                usingBlock:^(NSNotification * _Nonnull) {
-            QMetaObject::invokeMethod(this, "refresh", Qt::QueuedConnection);
-        }];
+#elif defined(Q_OS_MACOS)
+    m_dark = macosReadDarkMode();
+    macosInstallObserver(this);
+#else
+    m_dark = false;
 #endif
 }
 
 ThemeProvider::~ThemeProvider()
 {
 #ifdef Q_OS_MACOS
-    if (m_observer)
-        [[NSDistributedNotificationCenter defaultCenter] removeObserver:m_observer];
+    macosRemoveObserver(this);
 #endif
 }
 
@@ -63,7 +43,7 @@ void ThemeProvider::refresh()
 #ifdef Q_OS_WIN
     bool dark = readWindowsDarkMode();
 #elif defined(Q_OS_MACOS)
-    bool dark = readMacDarkMode();
+    bool dark = macosReadDarkMode();
 #else
     bool dark = false;
 #endif
@@ -90,6 +70,6 @@ bool ThemeProvider::nativeEventFilter(const QByteArray &eventType, void *message
                 refresh();
         }
     }
-    return false; // не перехватываем, пусть идёт дальше
+    return false;
 }
 #endif
