@@ -40,9 +40,11 @@ Page {
     }
 
     component Field : TextField {
+        property string label: ""    
         Layout.fillWidth: true
         text: page.draft ? (page.draft[label] || "") : ""
-        onTextChanged: if (page.draft) page.draft[label] = text
+        onTextChanged: if (page.draft && text !== (page.draft[label] || ""))
+            page.draft[label] = text
         selectByMouse: true
     }
 

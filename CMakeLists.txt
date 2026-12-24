@@ -50,7 +50,7 @@ set(LLAMA_BUILD_IS_DEV   OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE          ON  CACHE BOOL "" FORCE) 
 #set(GGML_OPENMP         ON CACHE BOOL "" FORCE)
 
-set(BUILD_PRECOMPILE_LIB ON CACHE BOOL "" FORCE)
+set(BUILD_PRECOMPILE_LIB OFF CACHE BOOL "" FORCE)
 if(APPLE)
    # Метал-шейдер вкомпилирован в бинарник — .app самодостаточен
     set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)

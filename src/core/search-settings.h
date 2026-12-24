@@ -34,10 +34,12 @@ public:
     // Черновик пресета для предзаполнения формы
     Q_INVOKABLE QVariantMap presetDraft(const QString & name) const {
         for (const auto & p : SearchPresets::all())
-            if (p.name == name)
-                return p.toJson().toVariantMap()
-                    // ключи пользователь заполняет сам
-                    .unite({{"key", ""}, {"folderId", ""}});
+            if (p.name == name) {
+                QVariantMap m = p.toJson().toVariantMap();
+                m["key"] = QString();      // ключ юзер заполняет сам
+                m["folderId"] = QString();
+                return m;
+            }
         return {};
     }
 
