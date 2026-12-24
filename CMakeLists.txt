@@ -122,13 +122,15 @@ add_executable(SilverBrain
     src/core/gguf-helper.h
     src/core/silverbrain-engine.h
     src/core/silverbrain-engine.cpp
-    src/core/search-settings.h
-    src/core/web-search.cpp      
-    src/core/web-fetch.cpp      
-     src/core/tools.h           
-    src/core/search-engine.h    
-    src/core/web-search.h     
+    src/core/search-settings.h   
+    src/core/search-engine.h
+    src/core/tools.h              
+    src/core/web-search.h
+    src/core/web-search.cpp 
+    src/core/web-fetch.cpp
     src/core/web-fetch.h      
+    src/core/ThemeProvider.h
+    src/core/ThemeProvider.cpp
     ${QML_RESOURCES}
     ${TREE_SITTER_CPP_SOURCES} 
 )

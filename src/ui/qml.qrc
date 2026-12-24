@@ -4,5 +4,6 @@
         <file>qml/ChatBubble.qml</file>
         <file>qml/CopyButton.qml</file>
 		<file>qml/WebSettingsPage.qml</file>
+		<file>qml/Theme.qml</file>
     </qresource>
 </RCC>

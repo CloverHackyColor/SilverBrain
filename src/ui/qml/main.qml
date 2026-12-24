@@ -2,18 +2,48 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import Qt.labs.platform 1.1
+import SilverBrain 1.0
+import Qt.labs.settings 1.0
 
 ApplicationWindow {
     visible: true
     width: 1280
     height: 800
     title: "Silver Brain"
-    color: "#f6f5f2"
+		//palette: Theme.palette
+    //color: palette.window 
+    //color: "#f6f5f2"
+    palette.window:          Theme.windowColor
+    palette.windowText:      Theme.windowTextColor
+    palette.base:            Theme.baseColor
+    palette.text:            Theme.textColor
+    palette.alternateBase:   Theme.alternateBaseColor
+    palette.button:          Theme.buttonColor
+    palette.buttonText:      Theme.buttonTextColor
+    palette.highlight:       Theme.highlightColor
+    palette.highlightedText: Theme.highlightedTextColor
+    palette.link:            Theme.linkColor
+    color: Theme.windowColor
+
+		Settings {
+				id: appSettings
+				property int themeMode: 0   // 0 = как в системе, 1 = светлая, 2 = тёмная
+		}
+
+
     property string selectedModelPath: ""
     property bool indexAfterEmbeddingLoad: false
 
 		// ── Web settings: оверлей поверх окна ──
     property bool showWebSettings: false
+
+		Component.onCompleted: {
+        // Если пользователь ещё не выбрал тему вручную — ставим системную
+			if (appSettings.themeMode === 0)
+					Theme.dark = systemTheme.isDark
+			else
+					Theme.dark = appSettings.themeMode === 2
+    }
 
     Loader {
         id: webSettingsLoader
@@ -174,7 +204,8 @@ ApplicationWindow {
 					contentItem: ColumnLayout {
 						spacing: 6
 
-						Label { text: "Context size"; color: "#26251f" }
+//						Label { text: "Context size"; color: "#26251f" }
+						Label { text: "Context size"; color: palette.text }
 						SpinBox {
 							id: ctxSpin
 							Layout.fillWidth: true
@@ -202,7 +233,7 @@ ApplicationWindow {
 							text: "GPU layers: " + silverBrain.nGpuLayers + 
 								(silverBrain.nGpuLayers === 0 ? " (CPU only)" : 
 								silverBrain.nGpuLayers >= 99 ? " (all GPU)" : ""); 
-							color: "#26251f" 
+							color: palette.text
 						}
 						Slider {
 							id: gpuLayersSlider
@@ -215,7 +246,7 @@ ApplicationWindow {
 							// Визуальная индикация
 							background: Rectangle {
 								implicitHeight: 4
-								color: "#d9d6cf"
+								color: palette.button   //"#d9d6cf"
 								radius: 2
 								Rectangle {
 									width: parent.width * (parent.parent.visualPosition)
@@ -242,7 +273,7 @@ ApplicationWindow {
 							Layout.fillWidth: true
 							wrapMode: Text.WordWrap
 							font.pixelSize: 11
-							color: "#6b7280"
+							color: palette.text  //"#6b7280"
 							text: {
 								if (silverBrain.nGpuLayers === 0)
 									return "⚠ CPU mode: stable for multimodal, slower (~3-7 t/s)"
@@ -275,7 +306,7 @@ ApplicationWindow {
 								statusLabel.text = "Reloading model..."
 								silverBrain.reloadModel()
 							}
-
+/*
 							background: Rectangle {
 								radius: 6
 								color: parent.enabled ? (parent.hovered ? "#d8d4cc" : "#e7e4de") : "#f0eeea"
@@ -285,6 +316,7 @@ ApplicationWindow {
 								color: parent.enabled ? "#26251f" : "#a09d94"
 								horizontalAlignment: Text.AlignHCenter
 							}
+*/
 						}
 
 					}
@@ -337,7 +369,7 @@ ApplicationWindow {
 									: silverBrain.indexReady && !silverBrain.isIndexing
 									? "Project index ready"
 									: silverBrain.indexingStatus
-							color: "#6b7280"
+//							color: "#6b7280"
 							elide: Text.ElideMiddle
 						}
 						ProgressBar {
@@ -356,7 +388,7 @@ ApplicationWindow {
 					Layout.fillWidth: true
 					contentItem: ColumnLayout {
 						spacing: 6
-						Label { text: "Speculation"; color: "#26251f" }
+						Label { text: "Speculation"; color: palette.text }
 						ComboBox {
 							id: specModeBox
 							Layout.fillWidth: true
@@ -369,19 +401,19 @@ ApplicationWindow {
 							Layout.fillWidth: true
 							visible: silverBrain.speculationMode === 1 && !silverBrain.mtpAvailable
 							text: "This model has no MTP — N-gram still works"
-							color: "#8a6d3b"
+//							color: "#8a6d3b"
 							font.pixelSize: 11
 							wrapMode: Text.WordWrap
 						}
 
-						Label { text: "Temperature: " + silverBrain.temperature.toFixed(2); color: "#26251f" }
+						Label { text: "Temperature: " + silverBrain.temperature.toFixed(2); color: palette.text }
 						Slider {
 							Layout.fillWidth: true
 							from: 0; to: 2; stepSize: 0.05
 							value: silverBrain.temperature
 							onMoved: silverBrain.temperature = value
 						}
-						Label { text: "Repeat penalty: " + silverBrain.repeatPenalty.toFixed(2); color: "#26251f" }
+						Label { text: "Repeat penalty: " + silverBrain.repeatPenalty.toFixed(2); color: palette.text }
 						Slider {
 							Layout.fillWidth: true
 							from: 1; to: 2; stepSize: 0.05
@@ -389,7 +421,7 @@ ApplicationWindow {
 							onMoved: silverBrain.repeatPenalty = value
 						}
 
-						Label { text: "Presence: " + silverBrain.presencePenalty.toFixed(2); color: "#26251f" }
+						Label { text: "Presence: " + silverBrain.presencePenalty.toFixed(2); color: palette.text }
 						Slider {
 							Layout.fillWidth: true
 							from: 0; to: 2; stepSize: 0.05
@@ -397,7 +429,7 @@ ApplicationWindow {
 							onMoved: silverBrain.presencePenalty = value
 						}
 
-						Label { text: "Frequency: " + silverBrain.frequencyPenalty.toFixed(2); color: "#26251f" }
+						Label { text: "Frequency: " + silverBrain.frequencyPenalty.toFixed(2); color:  palette.text }
 						Slider {
 							Layout.fillWidth: true
 							from: 0; to: 2; stepSize: 0.05
@@ -440,25 +472,45 @@ ApplicationWindow {
 						}						
 					}
 				}
-				Button {
-						text: qsTr("Web settings")
-						Layout.fillWidth: true
-						background: Rectangle {
-								radius: 6
-								color: parent.enabled ? (parent.hovered ? "#d8d4cc" : "#e7e4de") : "#f0eeea"
-						}
-						contentItem: Text {
-								text: parent.text
-								color: "#26251f"
-								horizontalAlignment: Text.AlignHCenter
-						}
-						onClicked: {
-								if (!webSettingsLoader.active)
-										webSettingsLoader.active = true
-								showWebSettings = true
-						}
-				}
+				// ── Группа 5: Инструменты ───────────────────────────────────
+				GroupBox {
+					title: "Tools"
+					Layout.fillWidth: true
+					contentItem: ColumnLayout {
+						spacing: 6
 
+						Button {
+							Layout.fillWidth: true
+							text: qsTr("Web")
+							enabled: !silverBrain.busy && !silverBrain.loading
+							onClicked: {
+								if (!webSettingsLoader.active)
+									webSettingsLoader.active = true
+								showWebSettings = true
+							}
+						}
+					}
+				}
+				// -- Группа 6: Внешний вид
+				GroupBox {
+					title: "Appearance"
+					Layout.fillWidth: true
+					contentItem: ColumnLayout {
+						spacing: 6
+						ComboBox {
+								model: ["Auto", "Light", "Dark"]
+								currentIndex: appSettings.themeMode // 0=авто, 1=светлая, 2=тёмная
+								onCurrentIndexChanged: {
+										appSettings.themeMode = currentIndex
+										if (currentIndex === 0) {
+												Theme.dark = systemTheme.isDark
+										} else {
+												Theme.dark = (currentIndex === 2)
+										}
+								}
+						}
+					}
+				}
 
 				Item { Layout.fillHeight: true }   // распорка прижимает всё вверх
 			}
@@ -478,19 +530,19 @@ ApplicationWindow {
 									TextField {
 											id: modelPathField
 											Layout.fillWidth: true
-											placeholderTextColor: "#a09d94"
+				/*							placeholderTextColor: "#a09d94"
 											color: "#26251f"
 											background: Rectangle {
 													radius: 6
 													color: "#ffffff"
 													border.color: "#d9d6cf"
-											}
+											} */
 											placeholderText: "Name of GGUF-model..."
 									}
 
 									Button {
 											text: "Load model"
-											background: Rectangle { radius: 6; color: "#e7e4de" }
+//											background: Rectangle { radius: 6; /*color: "#e7e4de"*/ }
 											onClicked: {
 													if (silverBrain.busy || silverBrain.loading) {
 															console.log("Engine busy or loading")
@@ -541,7 +593,7 @@ ApplicationWindow {
 													width: promptBar.visualPosition * parent.width
 													height: parent.height
 													radius: 2
-													color: "#2e7d32"
+							//						color: "#2e7d32"
 											}
 									}
 							}
@@ -600,7 +652,7 @@ ApplicationWindow {
 															width: parent.width
 															text: model.text
 															horizontalAlignment: Text.AlignHCenter
-															font.pixelSize: 11; font.italic: true; color: "#6b7280"
+															font.pixelSize: 11; font.italic: true; color: palette.text //"#6b7280"
 															wrapMode: Text.WrapAnywhere
 													}                            
 											}
@@ -620,7 +672,7 @@ ApplicationWindow {
 																	horizontalAlignment: Text.AlignHCenter
 																	font.pixelSize: 11
 																	font.italic: true       // Курсив отличает от текста модели
-																	color: "#6b7280"        // Нейтральный серый цвет
+													//				color: "#6b7280"        // Нейтральный серый цвет
 																	text: model.text
 																	wrapMode: Text.WrapAnywhere
 															}
@@ -643,12 +695,13 @@ ApplicationWindow {
 											Layout.fillWidth: true
 											Layout.maximumHeight: 160  
 											placeholderTextColor: "#a09d94"
-											color: "#26251f"
+							/*				color: "#26251f"
 											background: Rectangle {
 													radius: 6
 													color: "#ffffff"
 													border.color: "#d9d6cf"
 											}
+											*/
 											enabled: !silverBrain.busy && !silverBrain.loading
 											placeholderText: "Type your message..."
 												// Отправка — Cmd+Enter / Ctrl+Enter или кнопкой
@@ -672,7 +725,7 @@ ApplicationWindow {
 													return "🖼 " + parts[parts.length - 1]
 											}
 											visible: text !== ""
-											color: "#2f6feb"
+											//color: "#2f6feb"
 											MouseArea { anchors.fill: parent; onClicked: silverBrain.imagePath = "" }
 									}     
 									Button {
@@ -680,6 +733,7 @@ ApplicationWindow {
 											Layout.fillWidth: true
 											Layout.preferredWidth: 20
 											text: "Start"
+											/*
 											background: Rectangle {
 																		radius: 6
 																		color: parent.pressed ? "#2564d0"
@@ -687,6 +741,7 @@ ApplicationWindow {
 																	}
 											contentItem: Text { text: parent.text; color: "#ffffff"
 															horizontalAlignment: Text.AlignHCenter }
+															*/
 											enabled: !silverBrain.busy && !silverBrain.loading
 											onClicked: sendMessage()
 									}
@@ -699,12 +754,12 @@ ApplicationWindow {
 										onClicked: silverBrain.stopGeneration()
 										background: Rectangle {
 											radius: 6
-											color: parent.enabled ? (parent.hovered ? "#d94343" : "#c62828")
-																	: "#f0eeea"
+									//		color: parent.enabled ? (parent.hovered ? "#d94343" : "#c62828")
+									//								: "#f0eeea"
 										}
 										contentItem: Text {
 											text: parent.text
-											color: parent.enabled ? "#ffffff" : "#a09d94"
+								//			color: parent.enabled ? "#ffffff" : "#a09d94"
 											horizontalAlignment: Text.AlignHCenter
 										}
 									}
@@ -799,6 +854,14 @@ ApplicationWindow {
                 indexAfterEmbeddingLoad = false
                 if (ok)
                     projectFolderDialog.open()
+            }
+        }
+    }
+		Connections {
+        target: systemTheme
+        function onThemeChanged() {
+            if (appSettings.themeMode === 0) {
+                Theme.dark = systemTheme.isDark
             }
         }
     }

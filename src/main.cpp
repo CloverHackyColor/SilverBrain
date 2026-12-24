@@ -9,6 +9,7 @@
 #include "core/embedding-engine.h"
 #include "core/search-settings.h"
 #include "core/search-engine.h"
+#include "core/ThemeProvider.h"
 
 /*
 SilverBrain/
@@ -27,6 +28,7 @@ SilverBrain/
 │   │   ├── search-engine.h            # контроллер для поисковых систем
 │   │   ├── web-search.h/.cpp          # движок поиска по интернету
 │   │   ├── web-fetch.h/.cpp           # движок просмотра контекста из сети
+│   │   ├── ThemeProvider.h/.cpp       # синхронизация темы с темой системы
 │   │   ├── silverbrain-engine.h/.cpp  # обёртка над llama + embedding + code-indexer + code-retriever
 │   │   └── embedding-engine.h/.cpp    # обёртка над llama.cpp для embedding
 │   └── ui/
@@ -35,11 +37,12 @@ SilverBrain/
 │           ├── main.qml               # главное окно
 │           ├── CopyButton.qml         # кнопочка копирования контекста
 │           ├── WebSettingsPage.qml    # форма для заполнения свойств поисковика
+│           ├── Theme.qml              # тема оформления
 │           └── ChatBubble.qml         # форма для чата
 └── third_party/llama.cpp/
-    ├── llama.cpp/
-    ├── hnswlib/ *.h   # vendor (header-only)
-    └── tree-sitter/  # субмодуль + грамматики
+    ├── llama.cpp/                     # основной движок
+    ├── hnswlib/ *.h                   # vendor (header-only)
+    └── tree-sitter/                   # субмодуль + грамматики
 
 
 */
@@ -90,7 +93,12 @@ int main(int argc, char *argv[])
     //QQuickStyle::setStyle(QStringLiteral("Fusion"));
     QQmlApplicationEngine engine;
     qmlRegisterType<SearchSettings>("SilverBrain", 1, 0, "SearchSettings");
+	qmlRegisterSingletonType(QUrl("qrc:/qml/Theme.qml"),
+                         "SilverBrain", 1, 0, "Theme");
 
+    auto *themeProvider = new ThemeProvider(qApp);
+    engine.rootContext()->setContextProperty("systemTheme", themeProvider);
+    
     LlamaEngine *llamaEngine = new LlamaEngine(&app);
     EmbeddingEngine *embeddingEngine = new EmbeddingEngine(&app);
     ChatModel *chatModel = new ChatModel(&app);
@@ -115,6 +123,7 @@ int main(int argc, char *argv[])
     if (engine.rootObjects().isEmpty())
         return -1;
 #endif
+
 
     return app.exec();
 }
