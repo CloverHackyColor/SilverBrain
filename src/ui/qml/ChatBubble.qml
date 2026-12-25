@@ -326,13 +326,40 @@ Item {
             }
 
         }
-        CopyButton {
-            visible: !root.isUser && root.messageText.length > 0 && !root.streaming
-            anchors.left: parent.left
-            anchors.top: bubble.bottom
-            anchors.topMargin: 2
-            text: root.messageText
+        Row {
+            spacing: 4
+            visible: isAssistant
+            
+            CopyButton {
+                visible: !root.isUser && root.messageText.length > 0 && !root.streaming
+                anchors.left: parent.left
+                anchors.top: bubble.bottom
+                anchors.topMargin: 2
+                text: root.messageText
+            }
+
+            ToolButton {
+                id: rateUp
+                icon.name: "thumbs-up"          // или text: "＋", если иконки нет
+                checkable: true
+                checked: model.rating === 1
+                opacity: checked ? 1.0 : (hovered ? 1.0 : 0.55)
+                onClicked: chatModel.setRating(model.index, 1)
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Good answer")
+            }
+            ToolButton {
+                id: rateDown
+                icon.name: "thumbs-down"        // или text: "－"
+                checkable: true
+                checked: model.rating === -1
+                opacity: checked ? 1.0 : (hovered ? 1.0 : 0.55)
+                onClicked: chatModel.setRating(model.index, -1)
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Bad answer")
+            }
         }
+
 
     }
 }

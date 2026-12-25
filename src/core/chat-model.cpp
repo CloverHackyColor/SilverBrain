@@ -31,6 +31,8 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const {
     // QML-Image ждёт URL, а не голый путь
     qDebug() << "[ImageRole] row" << index.row() << "->" << msg.imagePath;
     return msg.imagePath.isEmpty() ? QVariant() : QUrl::fromLocalFile(msg.imagePath);
+  case RatingRole:
+    return msg.rating;
   default:
     break;
   }
@@ -38,7 +40,7 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const {
 }
 
 QHash<int, QByteArray> ChatModel::roleNames() const {
-  return {{RoleRole, "role"}, {TextRole, "text"}, {ReasoningRole, "reasoning"}, {StreamingRole, "streaming"}, {ImageRole, "image"}};
+  return {{RoleRole, "role"}, {TextRole, "text"}, {ReasoningRole, "reasoning"}, {StreamingRole, "streaming"}, {ImageRole, "image"}, { RatingRole, "rating" } };
 }
 
 bool ChatModel::empty() const { return m_messages.empty(); }
@@ -147,3 +149,14 @@ void ChatModel::emitChangedAt(int row, int role) {
   emit dataChanged(idx, idx, {role});
 }
 
+void ChatModel::setRating(int row, int rating)
+{
+    if (row < 0 || row >= rowCount())
+        return;
+    auto &msg = m_messages[row];
+    int newVal = (msg.rating == rating) ? 0 : rating; // повторный клик снимает оценку
+    if (msg.rating == newVal)
+        return;
+    msg.rating = newVal;
+    emit dataChanged(index(row), index(row), { RatingRole });
+}

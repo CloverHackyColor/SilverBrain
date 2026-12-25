@@ -13,6 +13,7 @@ struct ChatMessage {
   QString text;
   QString reasoning; // рассуждения модели (для отладки)
   QString imagePath; // превью картинки юзера (путь к файлу-миниатюре)
+  int rating = 0;    // 0 = не оценивалось, 1 = «+», -1 = «−»
   bool streaming = false;
 };
 
@@ -27,6 +28,7 @@ public:
     ReasoningRole,
     StreamingRole,               // true, если ассистент стримит
     ImageRole,                   // превью пользовательской картинки
+    RatingRole 
   };
 
   explicit ChatModel(QObject *parent = nullptr);
@@ -48,7 +50,7 @@ public:
   Q_INVOKABLE void copyToClipboard(const QString &text) const;
   Q_INVOKABLE void markStreaming();     // последняя assistant-реплика стримится
   Q_INVOKABLE void finishStreaming();   // генерация завершена
-
+  Q_INVOKABLE void setRating(int row, int rating);  // рейтинг ответа
 
 signals:
   void emptyChanged();
