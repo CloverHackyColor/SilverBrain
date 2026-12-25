@@ -17,6 +17,10 @@ extern "C" {
 #include "gguf.h"
 }
 
+int m_autoContinueCount = 0;
+static constexpr int kMaxAutoContinues = 3;
+
+
 namespace {
 
 // Из буфера забирает самый длинный корректный UTF-8 префикс, остаток
@@ -35,7 +39,7 @@ QString takeDecodableUtf8(std::string &buf) {
   return {}; // некорректных байтов пока недостаточно — ждём следующий токен
 }
 
-const std::pair<std::string, std::string> kSystemMessage = {
+const HistMsg  kSystemMessage = {
 "system", 
 R"(You are SilverBrain, a helpful and precise coding assistant.
 CRITICAL RULES:
@@ -47,7 +51,7 @@ present, calling it is mandatory for ANY factual question: dates, numbers,
 sizes, names, versions, facts about the world — even if you believe you
 already know the answer. Decide to answer from memory ONLY if the user
 explicitly asked not to search or the question is about the conversation
-itself. If unsure whether to search, search.)"
+itself. If unsure whether to search, search.)", 0
 };
   
 
@@ -1053,7 +1057,7 @@ qDebug() << "[SilverBrain] Context flash_attn explicitly set to false, threads =
 std::string LlamaWorker::buildPrompt() const {
   std::vector<llama_chat_message> msgs;
   msgs.reserve(history.size());
-  for (const auto &[role, content] : history) {
+  for (const auto &[role, content, value, seq] : history) {
     if (role == "stats")
       continue; // статистику в контекст модели не отдаём
     msgs.push_back({role.c_str(), content.c_str()});
@@ -1175,11 +1179,14 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
 
     // ГАРАНТИРУЕМ наличие системного промпта в самом начале истории.
     // Это критически важно для первого старта или после clearHistory().
-    if (history.empty() || history.front().first != "system") {
+    if (history.empty() || history.front().role != "system") {
         history.insert(history.begin(), kSystemMessage);
     }
 
     if (!prompt.isEmpty()) {
+      m_autoContinueCount = 0;   // новый ход пользователя — счётчик заново
+      m_segmentBuffer.clear();    // новый вопрос — начинаем новый ответ
+
       // === ДИНАМИЧЕСКАЯ ИНЪЕКЦИЯ ИНСТРУМЕНТОВ ===
       QString dynamicToolPrompt = "";
       QString lowerPrompt = prompt.toLower();
@@ -1201,7 +1208,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
       // Шаблон llama_chat_apply_template (ChatML/Qwen) корректно это обработает.
       if (toolsNeeded) {
         qDebug() << "[SilverBrain] Injecting dynamic tool instructions for this turn.";
-        history.emplace_back("system", dynamicToolPrompt.toStdString());
+        history.emplace_back("system", dynamicToolPrompt.toStdString(), 0, static_cast<int>(history.size()));
       }
       // ============================================
         history.emplace_back("user", userText);
@@ -1540,21 +1547,26 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             emitGenerationStats(nGen, genStart);
         }
         
-        if (!finish_requested) {
-            qDebug() << "[SilverBrain] Generation finished after reaching max tokens.";
-            const QString fallback = QStringLiteral("\n\nSorry, I don't know.");
-            full += "\n</think>";
-            full += fallback.toStdString();
-            think = false;
-            m_rawAccum.clear();
-            emit tokenReceived(fallback);
-        } else {
-            qDebug() << "[SilverBrain] Generation finished (stop/tool call). nGen =" << nGen;
-        }
+        // if (!finish_requested) {
+        //     qDebug() << "[SilverBrain] Generation finished after reaching max tokens.";
+        //     const QString fallback = QStringLiteral("\n\nSorry, I don't know.");
+        //     full += "\n</think>";
+        //     full += fallback.toStdString();
+        //     think = false;
+        //     m_rawAccum.clear();
+        //     emit tokenReceived(fallback);
+        // } else {
+        //     qDebug() << "[SilverBrain] Generation finished (stop/tool call). nGen =" << nGen;
+        // }
     }
 
+    // Обрыв по лимиту: лимит исчерпан, но ни EOS, ни tool call, ни Stop не случились.
+    // (в стандартной ветке stopRequested уже перевёл finish_requested в true)
+    const bool hitTokenLimit = (nGen >= kMaxNewTokens) && !finish_requested;
+    const bool isSegment = hitTokenLimit && (m_autoContinueCount < kMaxAutoContinues);
+
     // 5. Финализация
-    finalizeGeneration(full, pending, nGen, genStart);
+    finalizeGeneration(full, pending, nGen, genStart, isSegment);
     // 6. ПОСТ-ПРОВЕРКА: если модель завершила генерацию (EOG), 
 
     qDebug() << "[SilverBrain] Post-check: full length =" << full.length()
@@ -1562,23 +1574,60 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
 
     // но в финальном тексте есть tool call — активируем его.
     // Это нужно, потому что handleAcceptedToken прерывает цикл до checkForToolCall.
-    if (!finish_requested || true) { // всегда проверяем после финализации
-        QString toolName, toolArgs;
-        if (checkForToolCall(full, toolName, toolArgs)) {
-          if (!toolCallEmitted) {  
-            qDebug() << "[SilverBrain] Tool call detected in FINAL text:" << toolName;
-            emit toolCallRequested(toolName, toolArgs);
-          }
+    // пост-проверка tool call — как было, но только на финальном тексте
+    if (!isSegment) {
+      QString toolName, toolArgs;
+      if (checkForToolCall(full, toolName, toolArgs)) {
+        if (!toolCallEmitted) {  
+          qDebug() << "[SilverBrain] Tool call detected in FINAL text:" << toolName;
+          toolCallEmitted = true;
+          emit toolCallRequested(toolName, toolArgs);
         }
+      }
     }
+    else {
+      ++m_autoContinueCount;
+      QMetaObject::invokeMethod(this, "generateAsync",
+          Qt::QueuedConnection,
+          Q_ARG(QString, QString()),      // пустой промпт = продолжение
+          Q_ARG(QString, QString()),
+          Q_ARG(float, temperature),
+          Q_ARG(float, repeatPenalty),
+          Q_ARG(float, presencePenalty),
+          Q_ARG(float, frequencyPenalty));
+      return;
+    }
+
+    if (hitTokenLimit) {
+      if (m_autoContinueCount < kMaxAutoContinues) {
+          ++m_autoContinueCount;
+          qDebug() << "[SilverBrain] Token limit hit, auto-continue"
+                    << m_autoContinueCount << "/" << kMaxAutoContinues;
+          // queued-вызов самого себя: не рекурсия, а возврат в event loop воркера
+          QMetaObject::invokeMethod(this, "generateAsync",
+              Qt::QueuedConnection,
+              Q_ARG(QString, QString()),
+              Q_ARG(QString, QString()),
+              Q_ARG(float, temperature),
+              Q_ARG(float, repeatPenalty),
+              Q_ARG(float, presencePenalty),
+              Q_ARG(float, frequencyPenalty));
+      } else {
+        emit statsAppended(QStringLiteral("⚠ Лимит автопродолжений достигнут — ответ обрезан"));
+      }
+      return;
+    }
+    // нормальный конец — сброс счётчика
+    m_autoContinueCount = 0;
+    m_segmentBuffer.clear();   // ответ завершён — буфер отработал
 }
 
 bool LlamaWorker::saveHistory(const QString &path) {
   QJsonArray arr;
   for (const auto &m : history) {
     QJsonObject o;
-    o["role"] = QString::fromStdString(m.first);
-    o["text"] = QString::fromStdString(m.second);
+    o["role"] = QString::fromStdString(m.role);
+    o["text"] = QString::fromStdString(m.text);
     arr.append(o);
   }
   qDebug() << "[SilverBrain] saveHistory called:" << path;
@@ -1638,7 +1687,7 @@ bool LlamaWorker::loadHistory(const QString &path) {
     history.push_back({o["role"].toString().toStdString(),
                        o["text"].toString().toStdString()});
   }
-  if (history.front().first != "system")
+  if (history.front().role != "system")
     history.insert(history.begin(), kSystemMessage);
 
   if (context)
@@ -1653,7 +1702,7 @@ bool LlamaWorker::loadHistory(const QString &path) {
 QVariantList LlamaWorker::historyToVariant() const {
   QVariantList out;
   out.reserve(static_cast<int>(history.size()));
-  for (const auto &[role, text] : history) {
+  for (const auto &[role, text, rate, seq] : history) {
     QVariantMap m;
     m["role"] = QString::fromStdString(role);
     m["text"] = QString::fromStdString(text);
@@ -1750,9 +1799,9 @@ bool LlamaWorker::processImagePrompt(
   mparams.use_gpu = m_gpuEnabled;  
   mparams.media_marker = mtmd_default_marker();
 
-  history.back().second += " " + std::string(mtmd_get_marker(mctx));
+  history.back().text += " " + std::string(mtmd_get_marker(mctx));
   const std::string formatted = buildPrompt();
-  history.back().second = userText; // маркер из истории убрали
+  history.back().text = userText; // маркер из истории убрали
 
   if (formatted.empty()) {
     mtmd_bitmap_free(bmp);
@@ -1761,7 +1810,7 @@ bool LlamaWorker::processImagePrompt(
     return false;
   }
 
-  const bool hasSystem = !history.empty() && history.front().first == "system";
+  const bool hasSystem = !history.empty() && history.front().role == "system";
   const bool firstTurn = (history.size() == (hasSystem ? 2u : 1u));
   const bool addSpecial = firstTurn && formatted.rfind("<bos>", 0) != 0;
 
@@ -1863,7 +1912,7 @@ bool LlamaWorker::processTextPrompt(
         }
 
         const bool hasSystem =
-            !history.empty() && history.front().first == "system";
+            !history.empty() && history.front().role == "system";
         const bool firstTurn =
             (history.size() == (hasSystem ? 2u : 1u));
         const bool addSpecial =
@@ -1916,7 +1965,7 @@ bool LlamaWorker::processTextPrompt(
         }
 
         const size_t eraseFrom =
-            (history.front().first == "system") ? 1 : 0;
+            (history.front().role == "system") ? 1 : 0;
 
         history.erase(
             history.begin() + static_cast<long>(eraseFrom));
@@ -2161,7 +2210,8 @@ void LlamaWorker::emitGenerationStats(
 
 void LlamaWorker::finalizeGeneration(
     std::string &full, std::string &pending, int nGen,
-    const std::chrono::steady_clock::time_point &genStart) {
+    const std::chrono::steady_clock::time_point &genStart, bool isSegment)
+{
   if (!pending.empty()) {
     full += QString::fromUtf8(pending.data(), static_cast<int>(pending.size()))
                 .toStdString();
@@ -2180,7 +2230,16 @@ void LlamaWorker::finalizeGeneration(
   clean.remove(chatMlRe);
   full = clean.toStdString();
 
-  history.emplace_back("assistant", full);
+  // Накопление склеенного ответа
+  m_segmentBuffer += full;
+
+  if (!isSegment) {
+    // Финал: единственная запись в историю, единственный generationFinished
+    history.emplace_back("assistant", m_segmentBuffer, 0, static_cast<int>(history.size()));
+    m_segmentBuffer.clear();
+    emit generationFinished(QString::fromStdString(full)); // см. примечание ниже
+  }
+  // В сегментном случае history и сигнал НЕ трогаем — продолжение допишет
 
   const double genSec =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - genStart)
@@ -2196,10 +2255,10 @@ void LlamaWorker::finalizeGeneration(
            "📊 Statistics: Generated %d tokens at %.1f s | Average speed: %.1f tokens/s "
            "| Remaining: %d tokens.",
            nGen, genSec, tps, freeFinal);
-
-  history.emplace_back("stats", statLine);
+  if (!isSegment)
+    history.emplace_back("stats", statLine);
   emit statsAppended(QString::fromUtf8(statLine));
-  emit generationFinished(QString::fromStdString(full));
+//  emit generationFinished(QString::fromStdString(full));
 }
 
 void LlamaWorker::clearHistory() {
@@ -2735,9 +2794,9 @@ void LlamaEngine::reloadModel() {
 void LlamaWorker::compactHistory() {
     // Находим все tool results и заменяем их на краткие резюме
     for (size_t i = 0; i < history.size(); ++i) {
-        if (history[i].first == "tool") {
+        if (history[i].role == "tool") {
             // Извлекаем информацию о файле и offset из tool result
-            QString toolText = QString::fromStdString(history[i].second);
+            QString toolText = QString::fromStdString(history[i].text);
             
             // Парсим: "📎 **File: llama-engine.cpp** (offset: 0, read: 4096 bytes)"
             QRegularExpression re(R"(📎 \*\*File: ([^*]+)\*\* \(offset: (\d+), read: (\d+) bytes\))");
@@ -2749,7 +2808,7 @@ void LlamaWorker::compactHistory() {
                 int size = match.captured(3).toInt();
                 
                 // Заменяем длинный tool result на краткое резюме
-                history[i].second = QString("[Chunk analyzed: %1, offset %2-%3, %4 bytes]")
+                history[i].text = QString("[Chunk analyzed: %1, offset %2-%3, %4 bytes]")
                     .arg(fileName)
                     .arg(offset)
                     .arg(offset + size)
@@ -2763,7 +2822,7 @@ void LlamaWorker::compactHistory() {
               QString query = matchSearch.captured(1);
               //int resultCount = toolText.count(QStringLiteral("• "));
               int resultCount = toolText.count(QRegularExpression(R"((^|\n)\d+\. )"));
-              history[i].second = QString("[Web search analyzed: '%1', %2 results reviewed]")
+              history[i].text = QString("[Web search analyzed: '%1', %2 results reviewed]")
                 .arg(query).arg(resultCount).toStdString();
             }
         }

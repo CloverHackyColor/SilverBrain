@@ -37,6 +37,19 @@
 #include "sampling.h"
 #include "speculative.h"
 
+struct HistMsg {
+  std::string role;
+  std::string text;
+  int rating = 0; // 0 = не оценено, 1 = «+», -1 = «−»
+  int seq = 0;
+
+  HistMsg() = default;
+  // rating и seq по умолчанию — старые двухаргументные вызовы продолжают работать
+  HistMsg(std::string r, std::string t, int rt = 0, int sq = 0)
+    : role(std::move(r)), text(std::move(t)), rating(rt), seq(sq) {
+  }
+};
+
 // ---------------------------------------------------------------------------
 // Worker — живёт в отдельном QThread и держит ВСЁ состояние llama.cpp.
 // Никакого прямого доступа к нему из QML: только слоты и сигналы.
@@ -132,8 +145,10 @@ private:
   // Финальная сборка ответа, обновление истории и отправка сигналов завершения
   void
   finalizeGeneration(std::string &full, std::string &pending, int nGen,
-                     const std::chrono::steady_clock::time_point &genStart);
+                     const std::chrono::steady_clock::time_point &genStart,
+                    bool isSegment);          // true = будет автопродолжение
 
+  std::string m_segmentBuffer;   // накопленный текст текущего (склеенного) ответа
   llama_model *model = nullptr;
   llama_context *context = nullptr;
   common_sampler *sampler = nullptr;
@@ -149,9 +164,12 @@ private:
   std::string channelParseHold;
   bool inGemmaChannel = false;
 
-  // Память диалога: пары (роль, текст). Именно это позволяет модели
+  // Память диалога: пары (роль, текст, оценка). Именно это позволяет модели
   // «помнить» предыдущие ходы, а не начинать каждый ответ с нуля.
-  std::vector<std::pair<std::string, std::string>> history; // role, content
+  //std::vector<std::pair<std::string, std::string>> history; // role, content
+
+
+  std::vector<HistMsg> history;
 
   // Лимит генерации за один ход и запас под ответ в контексте.
   static constexpr int kMaxNewTokens = 2048;
