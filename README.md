@@ -26,14 +26,16 @@ More memory - more smart models can be used and more fast answer you will get. F
 
 # User Guide to the Interface
 
-SilverBrain is a small cross-platform AI chat engine that runs local GGUF models (via llama.cpp) entirely on your machine. It is designed as a coding assistant that can also read and analyze large files in chunks.
+SilverBrain is a cross-platform AI chat engine that runs local GGUF models (via llama.cpp libraries) entirely on your machine. It is designed as a coding assistant that can also read and analyze large files in chunks and have access to internet.
 
-The window is a two-column layout. The **left Settings panel** is organized into four groups:
+The window is a two-column layout. The **left Settings panel** is organized into six groups:
 
 - **Model prepare** — context size, GPU layers and model reload;
 - **RAG (indexing)** — building and clearing the project index;
 - **Generation** — speculation and sampling parameters;
 - **Chat history** — save, load and clear the conversation.
+- **Tools** - set some settings for tools. Currently for the tool "Web search"
+- **Appearance** - choose a theme for the application Light, Dark or Auto. Auto will depends on the system settings
 
 The **right column** is the chat itself: the top bar with the model path field, **Load model** and the status label, progress bars, the statistics line, the message list, and the bottom bar with the message input, 📎, **Start** and **Stop**.
 
