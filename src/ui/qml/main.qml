@@ -254,8 +254,8 @@ ApplicationWindow {
 								Rectangle {
 									width: parent.width * (parent.parent.visualPosition)
 									height: parent.height
-									color: silverBrain.nGpuLayers === 0 ? "#e67e22" : 
-										silverBrain.nGpuLayers >= 99 ? "#27ae60" : "#2f6feb"
+									color: silverBrain.nGpuLayers === 0 ? Theme.warningColor: 
+										silverBrain.nGpuLayers >= 99 ? Theme.successColor: Theme.accentColor
 									radius: 2
 								}
 							}
@@ -263,7 +263,7 @@ ApplicationWindow {
 								implicitWidth: 16
 								implicitHeight: 16
 								radius: 8
-								color: parent.pressed ? "#2564d0" : "#2f6feb"
+								color: parent.pressed ? Theme.accentPressedColor: Theme.accentColor
 								x: parent.leftPadding + parent.visualPosition * (parent.width - width)
 								y: parent.topPadding + parent.height / 2 - height / 2
 							}
@@ -509,7 +509,7 @@ ApplicationWindow {
 
 
 			// Разделитель
-			Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: "#d9d6cf" }
+			Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: Theme.separatorColor }
 
 			// ================= Чат интерфейс =================
 			ColumnLayout {
@@ -549,9 +549,9 @@ ApplicationWindow {
 
 									Label { 
 											id: statusLabel; 
-											color: statusLabel.text.startsWith("Error")   ? "#c62828"
-															: statusLabel.text.startsWith("Loading...") ? "#2f6feb"
-															: "#2e7d32"
+											color: statusLabel.text.startsWith("Error")   ? Theme.dangerColor
+															: statusLabel.text.startsWith("Loading...") ? Theme.accentColor
+															: Theme.successColor
 									}
 							}
 
@@ -570,7 +570,7 @@ ApplicationWindow {
 													width: loadBar.visualPosition * parent.width
 													height: parent.height
 													radius: 2
-													color: "#2f6feb"
+													color: Theme.accentColor
 											}
 									}
 							}
@@ -582,12 +582,13 @@ ApplicationWindow {
 									from: 0
 									to: 100
 									background: null
+									indeterminate: true
 									contentItem: Item {
 											Rectangle {
 													width: promptBar.visualPosition * parent.width
 													height: parent.height
 													radius: 2
-							//						color: "#2e7d32"
+													color: Theme.accentColor
 											}
 									}
 							}
@@ -599,7 +600,7 @@ ApplicationWindow {
 									horizontalAlignment: Text.AlignHCenter
 									font.pixelSize: 12
 									font.italic: true
-									color: "#2f6feb" // Синий цвет активности
+									color: Theme.accentColor // Синий цвет активности
 									
 									// Внутренние свойства для хранения последних значений
 									property int currentTokens: 0
@@ -727,35 +728,45 @@ ApplicationWindow {
 											Layout.fillWidth: true
 											Layout.preferredWidth: 20
 											text: "Start"
-											/*
+											
 											background: Rectangle {
 																		radius: 6
-																		color: parent.pressed ? "#2564d0"
-																						: parent.hovered ? "#3b7bf1" : "#2f6feb"
+																		color: parent.enabled ? (parent.pressed ? Theme.accentPressedColor
+																					: parent.hovered ? Theme.accentHoverColor
+																					: Theme.accentColor)
+																				: palette.button
 																	}
-											contentItem: Text { text: parent.text; color: "#ffffff"
-															horizontalAlignment: Text.AlignHCenter }
-															*/
+											contentItem: Text {
+													text: startButton.text
+													color: startButton.enabled ? Theme.accentTextOn : palette.placeholderText
+													horizontalAlignment: Text.AlignHCenter
+													verticalAlignment: Text.AlignVCenter
+											}
+															
 											enabled: !silverBrain.busy && !silverBrain.loading
 											onClicked: sendMessage()
 									}
 									Button {
-										id: stopButton
-										text: "Stop"
-										Layout.fillWidth: true
-										Layout.preferredWidth: 20
-										enabled: silverBrain.busy
-										onClicked: silverBrain.stopGeneration()
-										background: Rectangle {
-											radius: 6
-									//		color: parent.enabled ? (parent.hovered ? "#d94343" : "#c62828")
-									//								: "#f0eeea"
-										}
-										contentItem: Text {
-											text: parent.text
-								//			color: parent.enabled ? "#ffffff" : "#a09d94"
-											horizontalAlignment: Text.AlignHCenter
-										}
+											id: stopButton
+											text: "Stop"
+											Layout.fillWidth: true
+											Layout.preferredWidth: 20
+											enabled: silverBrain.busy
+											onClicked: silverBrain.stopGeneration()
+
+											background: Rectangle {
+													radius: 6
+													color: stopButton.enabled ? (stopButton.pressed ? Theme.dangerPressedColor
+																											: stopButton.hovered ? Theme.dangerHoverColor
+																											: Theme.dangerColor)
+																										: palette.button
+											}
+											contentItem: Text {
+													text: stopButton.text
+													color: stopButton.enabled ? Theme.dangerTextOn : palette.placeholderText
+													horizontalAlignment: Text.AlignHCenter
+													verticalAlignment: Text.AlignVCenter
+											}
 									}
 							}
 					}

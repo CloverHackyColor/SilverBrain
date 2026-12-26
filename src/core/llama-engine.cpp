@@ -1358,7 +1358,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             auto accepted_ids = common_sampler_sample_and_accept_n(
                 sampler, context, idxs, draft, false);
 
-            qDebug() << "[VERIFYDBG] accepted_ids.size() =" << accepted_ids.size();
+            //qDebug() << "[VERIFYDBG] accepted_ids.size() =" << accepted_ids.size();
 
             for (size_t i = 0; i < accepted_ids.size(); ++i) {
               const llama_token id = accepted_ids[i];
@@ -1371,16 +1371,16 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
               const char * token_text = llama_vocab_get_text(vocab, id);
               const auto token_attr = llama_vocab_get_attr(vocab, id);
 
-              if (i < 10) {
-                qDebug() << "[TOKENDBG]"
-                      << "id=" << id
-                      << "text=" << (token_text ? token_text : "<null>")
-                      << "attr=" << static_cast<int>(token_attr)
-                      << "control=" << ((token_attr & LLAMA_TOKEN_ATTR_CONTROL) != 0)
-                      << "unused=" << ((token_attr & LLAMA_TOKEN_ATTR_UNUSED) != 0)
-                      << "byte=" << ((token_attr & LLAMA_TOKEN_ATTR_BYTE) != 0)
-                      << "EOG=" << llama_vocab_is_eog(vocab, id);
-              }
+              // if (i < 10) {
+              //   qDebug() << "[TOKENDBG]"
+              //         << "id=" << id
+              //         << "text=" << (token_text ? token_text : "<null>")
+              //         << "attr=" << static_cast<int>(token_attr)
+              //         << "control=" << ((token_attr & LLAMA_TOKEN_ATTR_CONTROL) != 0)
+              //         << "unused=" << ((token_attr & LLAMA_TOKEN_ATTR_UNUSED) != 0)
+              //         << "byte=" << ((token_attr & LLAMA_TOKEN_ATTR_BYTE) != 0)
+              //         << "EOG=" << llama_vocab_is_eog(vocab, id);
+              // }
 
             }
 

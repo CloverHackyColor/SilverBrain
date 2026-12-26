@@ -324,42 +324,65 @@ Item {
                     }
                 }
             }
-
         }
-        Row {
-            spacing: 4
-            visible: isAssistant
-            
-            CopyButton {
-                visible: !root.isUser && root.messageText.length > 0 && !root.streaming
-                anchors.left: parent.left
-                anchors.top: bubble.bottom
-                anchors.topMargin: 2
-                text: root.messageText
-            }
+    }
+    Row {
+        id: actionRow
+        spacing: 4
+        visible: !root.isUser && root.messageText.length > 0 && !root.streaming
+        anchors.top: bubble.bottom
+        anchors.topMargin: 2
+        anchors.left: bubble.left
+                
+        CopyButton {
+            visible: !root.isUser && root.messageText.length > 0 && !root.streaming
 
-            ToolButton {
-                id: rateUp
-                icon.name: "thumbs-up"          // или text: "＋", если иконки нет
-                checkable: true
-                checked: model.rating === 1
-                opacity: checked ? 1.0 : (hovered ? 1.0 : 0.55)
-                onClicked: chatModel.setRating(model.index, 1)
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Good answer")
-            }
-            ToolButton {
-                id: rateDown
-                icon.name: "thumbs-down"        // или text: "－"
-                checkable: true
-                checked: model.rating === -1
-                opacity: checked ? 1.0 : (hovered ? 1.0 : 0.55)
-                onClicked: chatModel.setRating(model.index, -1)
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Bad answer")
-            }
+            text: root.messageText
         }
 
+        ToolButton {
+            id: rateUp
+            text: "+"
+            checkable: true
+            checked: model.rating === 1
+            font.pixelSize: 16
+            font.bold: true
+            opacity: checked ? 1.0 : (hovered ? 1.0 : 0.55)
 
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Good answer")
+
+            // опционально: цвет как у Telegram — зелёный, когда отмечено
+            contentItem: Text {
+                text: rateUp.text
+                font: rateUp.font
+                color: rateUp.checked ? "#34c759" : rateUp.palette.buttonText
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            onClicked: chatModel.setRating(model.index, 1)
+        }
+        ToolButton {
+            id: rateDown
+            text: "\u2212"
+            checkable: true
+            checked: model.rating === -1
+            font.pixelSize: 16
+            font.bold: true
+            opacity: checked ? 1.0 : (hovered ? 1.0 : 0.55)
+
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Bad answer")
+
+            // опционально: цвет красный, когда отмечено
+            contentItem: Text {
+                text: rateDown.text
+                font: rateDown.font
+                color: rateDown.checked ? "#ff453a" : rateDown.palette.buttonText
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            onClicked: chatModel.setRating(model.index, -1)
+        }
     }
 }
