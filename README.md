@@ -7,7 +7,7 @@ git clone --recurse-submodule https://github.com/CloverHackyColor/SilverBrain.gi
 
 cd third_party/llama.cpp
 
-git checkout silver-rx580
+git checkout silver-2
 
 git pull
 
