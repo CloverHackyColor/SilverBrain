@@ -1,5 +1,5 @@
 # SilverBrain
-This is crossplatform AI engine based on llama.cpp libraries with graphical UI. Our fork https://github.com/CloverHackyColor/llama.cpp is used, but master branch is not good, use silver-rx580 branch.
+This is crossplatform AI engine based on llama.cpp libraries with graphical UI. Our fork https://github.com/CloverHackyColor/llama.cpp is used, but master branch is not good, use silver-2 branch.
 This branch have a compatibility layer for Polaris architecture.
 
 ## Download
@@ -7,7 +7,7 @@ git clone --recurse-submodule https://github.com/CloverHackyColor/SilverBrain.gi
 
 cd third_party/llama.cpp
 
-git checkout silver-rx580
+git checkout silver-2
 
 git pull
 
