@@ -274,23 +274,30 @@ Item {
                                     onClicked: saveSvgDialog.open()
                                 }
                             }
-
+                            // Рамка фиксированного размера — якорь стабильности
                             Rectangle {
+                                id: svgFrame
                                 width: parent.width
-                                height: Math.min(400, svgImage.implicitHeight + 20)
+                                height: Math.min(400, width)      // квадратная рамка, но не выше 400
                                 color: "#fafafa"
                                 border.color: "#e0e0e0"
                                 border.width: 1
                                 radius: 8
+                                clip: true                        // ничего не вылезает за рамку
 
                                 Image {
                                     id: svgImage
                                     anchors.centerIn: parent
+                                    // жёсткий размер: влезает в рамку, но не превышает «заданный» размер SVG
+                                    width: Math.min(svgFrame.width - 20, 600)
+                                    height: Math.min(svgFrame.height - 20, 600)
                                     source: segRoot.seg.type === "svg"
                                         ? "data:image/svg+xml;utf8," + encodeURIComponent(sanitizeSvg(segRoot.seg.content))
                                         : ""   // текстовым сегментам нечего грузить
-                                    sourceSize.width: Math.min(parent.width - 20, 600)
+                                    //sourceSize.width: Math.min(parent.width - 20, 600)
                                     fillMode: Image.PreserveAspectFit
+                                    sourceSize.width: width * 2    // чёткий растр на retina
+                                    sourceSize.height: height * 2
 
                                     Text {
                                         visible: parent.status === Image.Error
