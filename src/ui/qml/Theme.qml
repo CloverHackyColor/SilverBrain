@@ -33,7 +33,8 @@ QtObject {
 
     readonly property color successColor:       dark ? "#4caf50" : "#2e7d32"
     readonly property color warningColor:       dark ? "#f5a742" : "#e67e22"
-    readonly property color separatorColor: dark ? "#3a3a3c" : "#d9d6cf"
+    readonly property color separatorColor:     dark ? "#3a3a3c" : "#d9d6cf"
 
+    readonly property color disabledButtonColor: dark ? "#3a3a3c" : "#e4e2dc"
 
 }
