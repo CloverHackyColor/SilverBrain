@@ -689,14 +689,15 @@ ApplicationWindow {
 											wrapMode: TextArea.Wrap
 											Layout.fillWidth: true
 											Layout.maximumHeight: 160  
-											placeholderTextColor: "#a09d94"
-							/*				color: "#26251f"
+											placeholderTextColor: Theme.disabledTextColor
+											color: Theme.textColor
 											background: Rectangle {
 													radius: 6
-													color: "#ffffff"
-													border.color: "#d9d6cf"
+													color: Theme.baseColor
+													border.color: Theme.separatorColor
+													border.width: 1
 											}
-											*/
+											
 											enabled: !silverBrain.busy && !silverBrain.loading
 											placeholderText: "Type your message..."
 												// Отправка — Cmd+Enter / Ctrl+Enter или кнопкой
@@ -734,7 +735,7 @@ ApplicationWindow {
 																		color: parent.enabled ? (parent.pressed ? Theme.accentPressedColor
 																					: parent.hovered ? Theme.accentHoverColor
 																					: Theme.accentColor)
-																				: palette.button
+																				: Theme.disabledButtonColor
 																	}
 											contentItem: Text {
 													text: startButton.text
@@ -759,11 +760,13 @@ ApplicationWindow {
 													color: stopButton.enabled ? (stopButton.pressed ? Theme.dangerPressedColor
 																											: stopButton.hovered ? Theme.dangerHoverColor
 																											: Theme.dangerColor)
-																										: palette.button
+																										: Theme.disabledButtonColor
+													border.color: Theme.separatorColor     // контур виден и в disabled
+													border.width: 1																										
 											}
 											contentItem: Text {
 													text: stopButton.text
-													color: stopButton.enabled ? Theme.dangerTextOn : palette.placeholderText
+													color: stopButton.enabled ? Theme.dangerTextOn : Theme.disabledTextColor
 													horizontalAlignment: Text.AlignHCenter
 													verticalAlignment: Text.AlignVCenter
 											}

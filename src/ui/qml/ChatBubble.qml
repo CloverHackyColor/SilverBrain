@@ -352,18 +352,28 @@ Item {
             text: "+"
             checkable: true
             checked: model.rating === 1
-            font.pixelSize: 16
+            font.pixelSize: 14
             font.bold: true
-            opacity: checked ? 1.0 : (hovered ? 1.0 : 0.55)
+            opacity: hovered || checked ? 1.0 : 0.55
 
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Good answer")
 
             // опционально: цвет как у Telegram — зелёный, когда отмечено
+            background: Rectangle {
+                implicitWidth: 24
+                implicitHeight: 24
+                radius: 12                                  // круглый
+                color: rateUp.checked ? Theme.successColor
+                    : rateUp.hovered       ? Theme.separatorColor
+                    : "transparent"
+            }
             contentItem: Text {
                 text: rateUp.text
                 font: rateUp.font
-                color: rateUp.checked ? "#34c759" : rateUp.palette.buttonText
+ //               color: rateUp.checked ? "#34c759" : rateUp.palette.buttonText
+                color: rateUp.checked ? "#ffffff"
+                    : rateUp.palette.buttonText
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
             }
@@ -376,16 +386,25 @@ Item {
             checked: model.rating === -1
             font.pixelSize: 16
             font.bold: true
-            opacity: checked ? 1.0 : (hovered ? 1.0 : 0.55)
+            opacity: hovered || checked ? 1.0 : 0.55
 
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Bad answer")
 
-            // опционально: цвет красный, когда отмечено
+            background: Rectangle {
+                implicitWidth: 24
+                implicitHeight: 24
+                radius: 12
+                color: rateDown.checked ? Theme.dangerColor
+                    : rateDown.hovered ? Theme.separatorColor
+                    : "transparent"
+            }
+
             contentItem: Text {
                 text: rateDown.text
                 font: rateDown.font
-                color: rateDown.checked ? "#ff453a" : rateDown.palette.buttonText
+                color: rateDown.checked ? "#ffffff"
+                    : rateDown.palette.buttonText
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
             }
