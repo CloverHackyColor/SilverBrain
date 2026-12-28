@@ -642,15 +642,24 @@ static QString findPleFile(const QString & modelPath)
 LlamaWorker::~LlamaWorker() {
   if (sampler)
     common_sampler_free(sampler);
+  // 2. Спекулятивный слой: сначала spec, потом его драфт-контекст
+  if (spec) {
+      common_speculative_free(spec);
+      spec = nullptr;
+  }
+
   if (spec_init) {
     spec_init.reset();   // draft-модель/контекст не переживают выгрузку
   }
-  if (spec)
-    common_speculative_free(spec);
-  if (context)
-    llama_free(context);
+  // 3. mtmd ссылается на контекст — освобождаем ДО llama_free
   if (mctx)
-    mtmd_free(mctx);
+      mtmd_free(mctx);
+
+  if (context) {
+    llama_free(context);
+    context = nullptr;
+  }
+
   if (model)
     llama_model_free(model);
 }

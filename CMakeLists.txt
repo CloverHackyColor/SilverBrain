@@ -33,7 +33,7 @@ endif()
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Quick QuickControls2 Widgets Network Svg)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Quick QuickControls2 Widgets Network Svg)
 
-#find_package(OpenMP REQUIRED)
+find_package(OpenMP REQUIRED)
 
 message(STATUS "Using Qt ${QT_VERSION_MAJOR}: ${Qt${QT_VERSION_MAJOR}_DIR}")
 
@@ -48,9 +48,9 @@ set(LLAMA_BUILD_UI       OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_MTMD     ON  CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_IS_DEV   OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE          ON  CACHE BOOL "" FORCE) 
-#set(GGML_OPENMP         ON CACHE BOOL "" FORCE)
+set(GGML_OPENMP         ON CACHE BOOL "" FORCE)
 
-set(BUILD_PRECOMPILE_LIB OFF CACHE BOOL "" FORCE)
+set(BUILD_PRECOMPILE_LIB ON CACHE BOOL "" FORCE)
 if(APPLE)
    # Метал-шейдер вкомпилирован в бинарник — .app самодостаточен
     set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)
@@ -210,6 +210,12 @@ if(BUILD_PRECOMPILE_LIB AND APPLE AND GGML_METAL_EMBED_LIBRARY AND TARGET ggml-m
         set(SILVERBRAIN_METAL_XC_FLAGS -O3)
     endif()
 
+    # Подавляем шум от автосгенерированных шейдеров fa_vec_*
+    list(APPEND SILVERBRAIN_METAL_XC_FLAGS
+        -Wno-unused-const-variable
+        -Wno-unneeded-internal-declaration
+    )
+
     if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
         set(SILVERBRAIN_METAL_TARGET_SIM "-simulator")
     else()
@@ -361,6 +367,7 @@ endif()
 # Специальных условий не нужно
 #       OpenMP::OpenMP_CXX 
 target_link_libraries(SilverBrain  
+    OpenMP::OpenMP_CXX 
     Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::Quick
     Qt${QT_VERSION_MAJOR}::QuickControls2
