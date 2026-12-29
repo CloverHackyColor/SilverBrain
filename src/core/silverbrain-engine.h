@@ -53,7 +53,7 @@ public:
   // Проксирование методов LlamaEngine
   Q_INVOKABLE void loadModel(const QString &modelPath);
   Q_INVOKABLE void loadEmbeddingModel(const QString &modelPath);
-  Q_INVOKABLE void generateAsync(const QString &prompt);
+  Q_INVOKABLE void generateAsync(const QString &prompt, bool isContinuation);
   Q_INVOKABLE void clearHistory() { m_llm->clearHistory(); }
   Q_INVOKABLE void stopGeneration() { m_llm->stopGeneration(); }
   Q_INVOKABLE void saveHistoryAs(const QUrl &url) { m_llm->saveHistoryAs(url); }
@@ -115,6 +115,7 @@ signals:
   void tokensGenerated(int count);
   void generationFinished(const QString &fullText);
   void generationError(const QString &message);
+  void generationStarted();
   void busyChanged();
   void loadingChanged();
   void loadProgressChanged();

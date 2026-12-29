@@ -1158,43 +1158,53 @@ std::string LlamaWorker::buildPrompt() const {
 }
 
 void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
+                                bool isContinuation,
                                 float temperature, float repeatPenalty,
-                                float presencePenalty, float frequencyPenalty) {
+                                float presencePenalty, float frequencyPenalty)
+{
     if (!ensureLoaded())
         return;
     bool toolCallPossible = false;
-    bool toolCallEmitted = false;  // защита от двойного вызова
 
-    // 1. Инициализация сэмплера
-    if (sampler)
-        common_sampler_free(sampler);
-
-    common_params_sampling samplingParams;
-    samplingParams.temp = temperature;
-    samplingParams.penalty_repeat = repeatPenalty;
-    samplingParams.penalty_freq = frequencyPenalty;
-    samplingParams.penalty_present = presencePenalty;
-    samplingParams.samplers.clear();
-
-    if (repeatPenalty != 1.0f || presencePenalty != 0.0f || frequencyPenalty != 0.0f) {
-        samplingParams.samplers.push_back(COMMON_SAMPLER_TYPE_PENALTIES);
-    }
-    samplingParams.samplers.push_back(COMMON_SAMPLER_TYPE_TEMPERATURE);
-    sampler = common_sampler_init(model, samplingParams);
 
     // 2. Подготовка состояния генерации
     // ИСПРАВЛЕНИЕ: Добавляем в историю только если промпт не пустой, и делаем это ОДИН раз.
     std::string userText = prompt.toStdString();
 
-    // ГАРАНТИРУЕМ наличие системного промпта в самом начале истории.
-    // Это критически важно для первого старта или после clearHistory().
-    if (history.empty() || history.front().role != "system") {
-        history.insert(history.begin(), kSystemMessage);
-    }
+    // 1. Инициализация сэмплера
+    if (!isContinuation) {          // пересоздаём только на новом ходе
+      if (sampler)
+          common_sampler_free(sampler);
 
-    if (!prompt.isEmpty()) {
+      common_params_sampling samplingParams;
+      samplingParams.temp = temperature;
+      samplingParams.penalty_repeat = repeatPenalty;
+      samplingParams.penalty_freq = frequencyPenalty;
+      samplingParams.penalty_present = presencePenalty;
+      samplingParams.samplers.clear();
+
+      if (repeatPenalty != 1.0f || presencePenalty != 0.0f || frequencyPenalty != 0.0f) {
+          samplingParams.samplers.push_back(COMMON_SAMPLER_TYPE_PENALTIES);
+      }
+      samplingParams.samplers.push_back(COMMON_SAMPLER_TYPE_TEMPERATURE);
+      sampler = common_sampler_init(model, samplingParams);
+
+      // ГАРАНТИРУЕМ наличие системного промпта в самом начале истории.
+      // Это критически важно для первого старта или после clearHistory().
+      if (history.empty() || history.front().role != "system") {
+          history.insert(history.begin(), kSystemMessage);
+      }
+
       m_autoContinueCount = 0;   // новый ход пользователя — счётчик заново
       m_segmentBuffer.clear();    // новый вопрос — начинаем новый ответ
+      m_totalTokens = 0;
+
+      toolCallEmitted = false;
+      stopRequested.store(false);
+    }
+
+
+    if (!prompt.isEmpty()) {
 
       // === ДИНАМИЧЕСКАЯ ИНЪЕКЦИЯ ИНСТРУМЕНТОВ ===
       QString dynamicToolPrompt = "";
@@ -1220,10 +1230,10 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
         history.emplace_back("system", dynamicToolPrompt.toStdString(), 0, static_cast<int>(history.size()));
       }
       // ============================================
-        history.emplace_back("user", userText);
+      history.emplace_back("user", userText);
     }
     
-    stopRequested.store(false);
+  
 
     const int32_t nCtx = static_cast<int32_t>(llama_n_ctx(context));
     llama_pos nextPos = usedTokens(context);
@@ -1240,34 +1250,58 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     llama_tokens prompt_tokens;
 
     // 3. Обработка промпта (выбор ветки)
-    bool promptOk = false;
-    if (hasImage) {
-        // Превью для истории чата: 96 px по вертикали, гладкое масштабирование.
-        // Делаем до токенизации — быстрое (~десятки мс) и путь ещё точно жив
-        //emit imageReceived(imagePath);  
-        promptOk = processImagePrompt(imagePath, userText, nCtx, nextPos,
-                                      nPromptTokens, promptSec, promptStart, bmp,
+    if (!isContinuation) {
+      bool promptOk = false;
+      if (hasImage) {
+          // Превью для истории чата: 96 px по вертикали, гладкое масштабирование.
+          // Делаем до токенизации — быстрое (~десятки мс) и путь ещё точно жив
+          //emit imageReceived(imagePath);  
+          promptOk = processImagePrompt(imagePath, userText, nCtx, nextPos,
+                                        nPromptTokens, promptSec, promptStart, bmp,
+                                        spec ? &prompt_tokens : nullptr,
+                                        spec ? &id_last : nullptr);
+      } else {
+          if (prompt.isEmpty()) {
+              emit generationError(QStringLiteral("Empty request"));
+              return;
+          }
+          promptOk = processTextPrompt(userText, nCtx, nextPos, nPromptTokens,
+                                      promptSec, promptStart,
                                       spec ? &prompt_tokens : nullptr,
                                       spec ? &id_last : nullptr);
-    } else {
-        promptOk = processTextPrompt(userText, nCtx, nextPos, nPromptTokens,
-                                     promptSec, promptStart,
-                                     spec ? &prompt_tokens : nullptr,
-                                     spec ? &id_last : nullptr);
+      }
+
+      if (!promptOk)
+          return; // Ошибка уже заэмитчена внутри функций
+          
+      m_chainStart = std::chrono::steady_clock::now();  // начало всей цепочки
+      emit generationStarted();   // QML создаёт якорь — один раз на цепочку
     }
 
-    if (!promptOk)
-        return; // Ошибка уже заэмитчена внутри функций
+
 
     // 4. Цикл генерации
-    std::string full;
-    std::string pending;
-    channelHold.clear();
+    std::string full = "";
+    std::string pending = "";
     int nGen = 0;
     bool finish_requested = false; // Вынесли объявление выше, чтобы использовать в обеих ветках
-    if (spec && prompt_tokens.empty()) {
+
+    if (isContinuation && stopRequested.load()) {
+      // пользователь нажал Stop между сегментами —
+      // финализируем накопленное как обычный конец
+      finalizeGeneration(full, pending, nGen, genStart, false);
+      return;
+    }
+   
+    if (!isContinuation)
+      channelHold.clear();
+  
+    if (spec && isContinuation) {
+        qDebug() << "[SilverBrain] Speculation skipped: continuation (no prompt rebuild)";
+    } else if (spec && prompt_tokens.empty()) {
         qDebug() << "[SilverBrain] Speculation skipped: no token array for image prompt";
     }
+
     if (spec && !prompt_tokens.empty()) {
         // --- ВЕТКА SPECULATIVE DECODING ---
         qDebug() << "[SilverBrain] Using speculative decoding, mode ="
@@ -1586,7 +1620,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     // пост-проверка tool call — как было, но только на финальном тексте
     if (!isSegment) {
       QString toolName, toolArgs;
-      if (checkForToolCall(full, toolName, toolArgs)) {
+      if (checkForToolCall(m_segmentBuffer, toolName, toolArgs)) {
         if (!toolCallEmitted) {  
           qDebug() << "[SilverBrain] Tool call detected in FINAL text:" << toolName;
           toolCallEmitted = true;
@@ -1594,37 +1628,29 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
         }
       }
     }
-    else {
-      ++m_autoContinueCount;
-      QMetaObject::invokeMethod(this, "generateAsync",
-          Qt::QueuedConnection,
-          Q_ARG(QString, QString()),      // пустой промпт = продолжение
-          Q_ARG(QString, QString()),
-          Q_ARG(float, temperature),
-          Q_ARG(float, repeatPenalty),
-          Q_ARG(float, presencePenalty),
-          Q_ARG(float, frequencyPenalty));
-      return;
-    }
 
     if (hitTokenLimit) {
       if (m_autoContinueCount < kMaxAutoContinues) {
-          ++m_autoContinueCount;
-          qDebug() << "[SilverBrain] Token limit hit, auto-continue"
-                    << m_autoContinueCount << "/" << kMaxAutoContinues;
-          // queued-вызов самого себя: не рекурсия, а возврат в event loop воркера
-          QMetaObject::invokeMethod(this, "generateAsync",
-              Qt::QueuedConnection,
-              Q_ARG(QString, QString()),
-              Q_ARG(QString, QString()),
-              Q_ARG(float, temperature),
-              Q_ARG(float, repeatPenalty),
-              Q_ARG(float, presencePenalty),
-              Q_ARG(float, frequencyPenalty));
-      } else {
-        emit statsAppended(QStringLiteral("⚠ Лимит автопродолжений достигнут — ответ обрезан"));
+        ++m_autoContinueCount;
+        qDebug() << "[SilverBrain] Token limit hit, auto-continue"
+                << m_autoContinueCount << "/" << kMaxAutoContinues;
+        QMetaObject::invokeMethod(this, "generateAsync",
+            Qt::QueuedConnection,
+            Q_ARG(QString, QString()),
+            Q_ARG(QString, QString()),
+            Q_ARG(bool, true),
+            Q_ARG(float, temperature),
+            Q_ARG(float, repeatPenalty),
+            Q_ARG(float, presencePenalty),
+            Q_ARG(float, frequencyPenalty));
+        return;
       }
-      return;
+      // Счётчик исчерпан — это уже финал (finalizeGeneration отработал
+      // с isSegment=false и записал историю). Остаётся предупредить и прибраться.
+      emit statsAppended(QStringLiteral("⚠ Limit of auto-continue is ended — the answer is cutted"));
+      m_segmentBuffer.clear();
+      m_totalTokens = 0;
+      return;      
     }
     // нормальный конец — сброс счётчика
     m_autoContinueCount = 0;
@@ -2203,8 +2229,9 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
 
 
 void LlamaWorker::emitGenerationStats(
-    int nGen, const std::chrono::steady_clock::time_point &genStart) {
-  if ((nGen & 63) == 0) {
+    int nGen, const std::chrono::steady_clock::time_point &genStart)
+{
+  if ((nGen & 15) == 0) {
     const double sec = std::chrono::duration<double>(
                            std::chrono::steady_clock::now() - genStart)
                            .count();
@@ -2242,32 +2269,36 @@ void LlamaWorker::finalizeGeneration(
   // Накопление склеенного ответа
   m_segmentBuffer += full;
 
+    // Накопление статистики цепочки — на каждом сегменте
+  if (m_totalTokens == 0)
+    m_chainStart = genStart;          // первый сегмент задаёт начало цепочки
+  m_totalTokens += nGen;
+
+  const int32_t freeFinal =
+      static_cast<int32_t>(llama_n_ctx(context)) - usedTokens(context);
+  emit contextFree(freeFinal);
+
   if (!isSegment) {
     // Финал: единственная запись в историю, единственный generationFinished
     history.emplace_back("assistant", m_segmentBuffer, 0, static_cast<int>(history.size()));
-    m_segmentBuffer.clear();
-    emit generationFinished(QString::fromStdString(full)); // см. примечание ниже
+    emit generationFinished(QString::fromStdString(m_segmentBuffer)); // полный текст, не last segment
   }
-  // В сегментном случае history и сигнал НЕ трогаем — продолжение допишет
+    const double chainSec =
+        std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - m_chainStart).count();
+    const double tps = chainSec > 0 ? m_totalTokens / chainSec : 0.0;
 
-  const double genSec =
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - genStart)
-          .count();
-  const double tps = genSec > 0 ? nGen / genSec : 0.0;
-  const int32_t freeFinal =
-      static_cast<int32_t>(llama_n_ctx(context)) - usedTokens(context);
-
-  emit contextFree(freeFinal);
-
-  char statLine[256];
-  snprintf(statLine, sizeof(statLine),
-           "📊 Statistics: Generated %d tokens at %.1f s | Average speed: %.1f tokens/s "
-           "| Remaining: %d tokens.",
-           nGen, genSec, tps, freeFinal);
-  if (!isSegment)
-    history.emplace_back("stats", statLine);
-  emit statsAppended(QString::fromUtf8(statLine));
-//  emit generationFinished(QString::fromStdString(full));
+    emit statsAppended(QStringLiteral(
+        "📊 Statistics: Generated %1 tokens at %2 s | Average speed: %3 tokens/s "
+        "| Remaining: %4 tokens.")
+        .arg(m_totalTokens)
+        .arg(chainSec, 0, 'f', 1)
+        .arg(tps, 0, 'f', 1)
+        .arg(freeFinal));
+  if (!isSegment) {
+    m_segmentBuffer.clear();
+    m_totalTokens  = 0;
+  }
 }
 
 void LlamaWorker::clearHistory() {
@@ -2539,8 +2570,8 @@ LlamaEngine::LlamaEngine(QObject *parent) : QObject(parent) {
     });
   });
 
-  connect(m_worker, &LlamaWorker::historyLoaded, this, &LlamaEngine::historyLoaded);
-      
+  connect(m_worker, &LlamaWorker::historyLoaded, this, &LlamaEngine::historyLoaded);//generationStarted
+  connect(m_worker, &LlamaWorker::generationStarted, this, &LlamaEngine::generationStarted);    
   m_thread.start();
 }
 
@@ -2560,13 +2591,13 @@ void LlamaEngine::onWorkFinished() {
   }
 }
 
-void LlamaEngine::generateAsync(const QString &prompt) {
+void LlamaEngine::generateAsync(const QString &prompt, bool isContinuation) {
     if (m_busy) return; // Убрали проверку prompt.isEmpty(), чтобы разрешить resume
     
     m_busy = true;
     emit busyChanged();
     // Пустой промпт будет передан в воркер как сигнал "возобновить"
-    emit generateRequested(prompt, m_imagePath, m_temperature, m_repeatPenalty,
+    emit generateRequested(prompt, m_imagePath, isContinuation, m_temperature, m_repeatPenalty,
                            m_presencePenalty, m_frequencyPenalty);
     m_imagePath.clear();
     emit imagePathChanged();
@@ -2574,7 +2605,7 @@ void LlamaEngine::generateAsync(const QString &prompt) {
 
 // Новый метод для вызова после выполнения инструмента
 void LlamaEngine::resumeGeneration() {
-    generateAsync(""); // Пустая строка = режим возобновления
+    generateAsync("", true); // Пустая строка = режим возобновления
 }
 
 void LlamaEngine::clearHistory() { emit clearHistoryRequested(); }
@@ -2737,7 +2768,7 @@ void LlamaEngine::resumeGenerationAfterTool() {
     // Передаем пустую строку. В LlamaWorker::generateAsync мы специально 
     // добавили проверку: если prompt.isEmpty(), новое сообщение "user" не добавляется,
     // и генерация идет строго на основе обновленной истории (где уже есть ответ "tool").
-    generateAsync("");
+    generateAsync("", true);
 }
 
 QString LlamaEngine::readFileChunked(const QString &path, int offset, int limit) {

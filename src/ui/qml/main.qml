@@ -33,6 +33,7 @@ ApplicationWindow {
 
     property string selectedModelPath: ""
     property bool indexAfterEmbeddingLoad: false
+		property int streamTargetIndex: -1
 
 		// ── Web settings: оверлей поверх окна ──
     property bool showWebSettings: false
@@ -176,7 +177,7 @@ ApplicationWindow {
         chatModel.addMessage("assistant", "")
         chatModel.markStreaming()
         inputField.text = ""
-        silverBrain.generateAsync(message)
+        silverBrain.generateAsync(message, false)
 
         // Сброс: картинка одноразовая, к следующему сообщению прилипать не должна
         silverBrain.imagePath = ""
@@ -788,7 +789,9 @@ ApplicationWindow {
         }
         function onTokenReceived(piece) {
             // Дописываем в последнее сообщение (пустое, созданное в sendMessage)
-            chatModel.appendToLast(piece)
+						if (streamTargetIndex >= 0)
+							chatModel.appendTo(streamTargetIndex, piece)
+//            	chatModel.appendToLast(piece)
             generationStats.currentStatus = "Generating answer..."
         }
         function onReasoningReceived(piece) {
@@ -805,6 +808,7 @@ ApplicationWindow {
             // Очищаем статистику после завершения
             generationStats.currentTokens = 0
             generationStats.currentSpeed = "0.0"
+						streamTargetIndex = -1   // стрим закончен, якорь больше не живёт
             chatModel.finishStreaming()
         }
         function onGenerationError(message) {
@@ -826,15 +830,17 @@ ApplicationWindow {
             generationStats.currentStatus = "📥 Processing prompt..."
         }
         function onGenSpeed(tps) {
-           // liveStats.text = "Speed: " + Number(tps).toFixed(1) + " ток/с"
+           // liveStats.text = "Speed: " + Number(tps).toFixed(1) + " t/s"
            generationStats.currentSpeed = Number(tps).toFixed(1)
         }
         function onContextFree(cells) {
-            // freeLabel.text = "Free context: " + cells + " ток."
+            // freeLabel.text = "Free context: " + cells + " t."
             generationStats.currentFree = cells
         }
         function onStatsAppended(line) {
-            chatModel.addMessage("stats", line)
+						generationStats.currentStatus = line  
+//            chatModel.addMessage("stats", line)
+// Если статистику хочется видеть в ленте как сейчас — можно оставить addMessage("stats", ...), но тогда она обязана идти после привязки якоря, а якорь должен быть по id, а не по индексу (индекс сдвигается при вставках). Если модель даёт стабильный id сообщения — храните его.
         }
 
         function onHistorySaved(ok) {
@@ -851,6 +857,10 @@ ApplicationWindow {
             chatModel.addMessage("assistant", "")
             chatModel.markStreaming()
         }
+				function onGenerationStarted() {
+						streamTargetIndex = chatModel.addMessage("assistant", "")
+				}	
+
 
     }
 

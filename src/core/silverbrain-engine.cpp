@@ -83,7 +83,9 @@ SilverBrainEngine::SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
           &SilverBrainEngine::onEmbeddingModelLoaded);
   connect(m_llm, &LlamaEngine::historyLoaded, this, &SilverBrainEngine::historyLoaded);  
   connect(m_llm, &LlamaEngine::addAssistantBubble, this, &SilverBrainEngine::addAssistantBubble); 
-  connect(m_llm, &LlamaEngine::nGpuLayersChanged, this, &SilverBrainEngine::nGpuLayersChanged);     
+  connect(m_llm, &LlamaEngine::nGpuLayersChanged, this, &SilverBrainEngine::nGpuLayersChanged);
+  
+  connect(m_llm, &LlamaEngine::generationStarted, this, &SilverBrainEngine::generationStarted);    
 
     // Восстанавливаем проект и индекс прошлой сессии
   QSettings settings;
@@ -126,10 +128,10 @@ void SilverBrainEngine::onEmbeddingModelLoaded(bool, const QString &) {
   emit loadingChanged();
 }
 
-void SilverBrainEngine::generateAsync(const QString &prompt) {
+void SilverBrainEngine::generateAsync(const QString &prompt, bool isContinuation) {
   if (m_projectPath.isEmpty() || !m_index.isBuilt()) {
     // Проект не указан или индекс не построен — работаем как обычный чат
-    m_llm->generateAsync(prompt);
+    m_llm->generateAsync(prompt, isContinuation);
     return;
   }
 
@@ -153,7 +155,7 @@ void SilverBrainEngine::onRetrievalFinished(const QStringList &relevantChunks) {
   QString enrichedPrompt = buildEnrichedPrompt(m_pendingPrompt, relevantChunks);
 
   // Отправляем в LLM — дальше работает существующий pipeline
-  m_llm->generateAsync(enrichedPrompt);
+  m_llm->generateAsync(enrichedPrompt, true);
 }
 
 void SilverBrainEngine::onRetrievalError(const QString &error) {
@@ -286,7 +288,7 @@ void SilverBrainEngine::loadEmbeddingModel(const QString &modelPath) {
   m_emb->loadModel(modelPath);
 }
 
-void SilverBrainEngine::ask(const QString &prompt) { generateAsync(prompt); }
+void SilverBrainEngine::ask(const QString &prompt) { generateAsync(prompt, true); }
 
 void SilverBrainEngine::debugCosine(const QString &a, const QString &b) {
   try {

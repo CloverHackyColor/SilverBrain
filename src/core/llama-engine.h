@@ -70,6 +70,7 @@ public slots:
 
   bool load(const QString &modelPath, QString mmprojPath, int nCtx, int nGpuLayers);
   void generateAsync(const QString &prompt, const QString &imagePath,
+                     bool isContinuation,
                      float temperature, float repeatPenalty,
                      float presencePenalty, float frequencyPenalty);
   
@@ -101,6 +102,7 @@ signals:
   void specRequestedChanged(int mode);  // выбранный режим (в т.ч. авто-выбор при загрузке)
   void toolCallRequested(const QString &name, const QString &argumentsJson);
   //void imageReceived(const QString &originalPath);
+  void generationStarted();
 
 private:
   bool ensureLoaded();
@@ -206,6 +208,10 @@ private:
 
   std::set<llama_token> m_stopTokens;
   bool m_gpuEnabled = false;
+
+  int  m_totalTokens = 0;
+  std::chrono::steady_clock::time_point m_chainStart{};
+  bool toolCallEmitted = false;  // защита от двойного вызова
 };
 
 // ---------------------------------------------------------------------------
@@ -246,7 +252,7 @@ public:
 
   Q_INVOKABLE void loadModel(const QString &modelPath,
                              const QString &mmprojPath = "");
-  Q_INVOKABLE void generateAsync(const QString &prompt);
+  Q_INVOKABLE void generateAsync(const QString &prompt, bool isContinuation);
   Q_INVOKABLE void clearHistory();
   Q_INVOKABLE void stopGeneration();
   Q_INVOKABLE QString readFile(const QString &path);
@@ -356,8 +362,11 @@ signals:
   void loadRequested(const QString &modelPath, const QString &mmprojPath,
                      int nCtx, int nGpuLayers);
   void generateRequested(const QString &prompt, const QString &imagePath,
+                         bool isContinuation,
                          float temperature, float repeatPenalty,
                          float presencePenalty, float frequencyPenalty);
+  void generationStarted();
+
   // Для зрения
   void mmprojPathChanged();
   void imagePathChanged();
