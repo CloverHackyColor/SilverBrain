@@ -15,14 +15,24 @@ struct ToolDefinition {
 const ToolDefinition kReadFileTool = {
     "read_file",
     {"<read_file>", "прочитай файл", "read file", "проанализируй файл",
-     "открой файл", "читай файл", "посмотри в файле"},
-    "DYNAMIC TOOL AVAILABLE: read_file(path: str, offset: int = 0, limit: int = 512000).\n"
-    "MANDATORY WORKFLOW:\n"
-    "1. Call EXACTLY: <tool_call>{\"name\": \"read_file\", \"arguments\": {\"path\": \"...\", \"offset\": 0, \"limit\": 512000}}</tool_call>\n"
-    "2. After receiving the chunk, write analysis in <think>...</think>.\n"
-    "3. Decide if you need more data. If yes, call read_file with next offset. If no, provide final answer AFTER </think>.\n"
-    "CRITICAL: Stop generating immediately after </tool_call>."
+     "открой файл", "читай файл", "посмотри в файле", "прочитай частями"},
+    "DYNAMIC TOOL AVAILABLE: read_file(path: str, offset: int, limit: int).\n"
+    "This tool reads a file in chunks. You MUST manually manage the 'offset' to read sequential parts.\n"
+    "MANDATORY WORKFLOW FOR LARGE FILES:\n"
+    "1. FIRST CALL: Always start with offset=0. Example: {\"name\": \"read_file\", \"arguments\": {\"path\": \"/path/to/file\", \"offset\": 0, \"limit\": 512000}}\n"
+    "2. ANALYZE: After receiving the chunk, write your analysis in <think>...</think> tags.\n"
+    "3. NEXT CALL: If you need more data, you MUST increment the offset by the 'limit' value from the previous call.\n"
+    "   FORMULA: new_offset = previous_offset + limit\n"
+    "   EXAMPLE PROGRESSION:\n"
+    "   - Call 1: {\"offset\": 0, \"limit\": 512000}\n"
+    "   - Call 2: {\"offset\": 512000, \"limit\": 512000}\n"
+    "   - Call 3: {\"offset\": 1024000, \"limit\": 512000}\n"
+    "4. STOP: If the tool returns 'Info: end of file.' or you have enough information, provide your final answer AFTER the </think> tag.\n"
+    "CRITICAL RULES:\n"
+    "- NEVER leave offset at 0 for subsequent calls. You will read the same chunk infinitely.\n"
+    "- Stop generating text IMMEDIATELY after the </tool_call> tag. Wait for the tool result."
 };
+
 
 // search_web - инструкция формируется динамически
 inline QString searchWebInstruction() {

@@ -712,6 +712,10 @@ ApplicationWindow {
 									}
 									Button {
 											text: "📎"
+											Layout.fillWidth: false
+											Layout.preferredWidth: 40
+											Layout.minimumWidth: 40
+											Layout.maximumWidth: 40
 											enabled: !silverBrain.busy && !silverBrain.loading
 											onClicked: attachDialog.open()
 									}
@@ -727,8 +731,10 @@ ApplicationWindow {
 									}     
 									Button {
 											id: startButton
-											Layout.fillWidth: true
-											Layout.preferredWidth: 20
+											Layout.fillWidth: false
+											Layout.preferredWidth: 88
+											Layout.minimumWidth: 88
+											Layout.maximumWidth: 88
 											text: "Start"
 											
 											background: Rectangle {
@@ -740,7 +746,7 @@ ApplicationWindow {
 																	}
 											contentItem: Text {
 													text: startButton.text
-													color: startButton.enabled ? Theme.accentTextOn : palette.placeholderText
+													color: startButton.enabled ? Theme.accentTextOn : Theme.disabledTextColor
 													horizontalAlignment: Text.AlignHCenter
 													verticalAlignment: Text.AlignVCenter
 											}
@@ -751,8 +757,10 @@ ApplicationWindow {
 									Button {
 											id: stopButton
 											text: "Stop"
-											Layout.fillWidth: true
-											Layout.preferredWidth: 20
+											Layout.fillWidth: false
+											Layout.preferredWidth: 88
+											Layout.minimumWidth: 88
+											Layout.maximumWidth: 88
 											enabled: silverBrain.busy
 											onClicked: silverBrain.stopGeneration()
 
@@ -796,7 +804,8 @@ ApplicationWindow {
         }
         function onReasoningReceived(piece) {
             // Дописываем в последнее сообщение (пустое, созданное в sendMessage)
-            chatModel.appendReasoningToLast(piece)
+						if (streamTargetIndex >= 0)
+								chatModel.appendReasoningTo(streamTargetIndex, piece)
             generationStats.currentStatus = "🧠 Reasoning..."
         }
         function onTokensGenerated(count) {
@@ -858,9 +867,8 @@ ApplicationWindow {
             chatModel.markStreaming()
         }
 				function onGenerationStarted() {
-						streamTargetIndex = chatModel.addMessage("assistant", "")
-				}	
-
+						streamTargetIndex = chatModel.lastMessageIndex()
+				}
 
     }
 

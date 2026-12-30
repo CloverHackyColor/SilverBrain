@@ -43,15 +43,9 @@ const HistMsg  kSystemMessage = {
 "system", 
 R"(You are SilverBrain, a helpful and precise coding assistant.
 CRITICAL RULES:
-- Use .SERVERS tags for ALL intermediate reasoning before giving a final answer.
-- Final answer goes AFTER the .SERVERS tag.
-- If dynamic tool instructions are provided in the context, follow them exactly.
-- Tool name is search_web (NOT web_search). When tool instructions are
-present, calling it is mandatory for ANY factual question: dates, numbers,
-sizes, names, versions, facts about the world — even if you believe you
-already know the answer. Decide to answer from memory ONLY if the user
-explicitly asked not to search or the question is about the conversation
-itself. If unsure whether to search, search.)", 0
+- Use <think>...</think> tags for ALL intermediate reasoning and analysis before giving a final answer.
+- Final answer goes AFTER the </think> tag.
+- If dynamic tool instructions are provided in the context, follow them exactly.)", 0
 };
   
 
@@ -1138,22 +1132,19 @@ std::string LlamaWorker::buildPrompt() const {
   std::string out(static_cast<size_t>(n), '\0');
   llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, out.data(),
                             n);
+  // === НОВАЯ ОТЛАДКА: показываем ВСЮ историю и итоговый промпт ===
   if constexpr (kDebugTokens) {
-    qDebug().noquote() << "[ChatTemplate] RENDERED PROMPT:\n"
-                       << QString::fromUtf8(out.data(), n);
-  }
-
-  // 6. Расширенная диагностика
-  if constexpr (kDebugTokens) {
-    fprintf(
-      stderr,
-      "[buildPrompt] model='%s', template_used=%s, length=%d, tail: '...%s'\n",
-      modelName.c_str(),
-      (tmpl == kGemmaTemplate)    ? "gemma-fallback"
-      : (tmpl == kChatMLTemplate) ? "chatml-forced/fallback"
-                                  : "gguf-native",
-      n, out.size() > 100 ? out.c_str() + out.size() - 100 : out.c_str());
-  }
+    qDebug() << "\n========== BUILD PROMPT DEBUG ==========";
+    qDebug() << "History size:" << history.size();
+    for (size_t i = 0; i < history.size(); ++i) {
+      qDebug() << "[" << i << "] role:" << QString::fromStdString(history[i].role)
+        << "content length:" << history[i].text.length()
+        << "preview:" << QString::fromStdString(history[i].text).left(100);
+    }
+    qDebug() << "\nFinal rendered prompt length:" << out.size();
+    qDebug() << "Final rendered prompt:\n" << QString::fromStdString(out);
+    qDebug() << "========================================\n";
+  }   
   return out;
 }
 
@@ -1261,7 +1252,7 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                                         spec ? &prompt_tokens : nullptr,
                                         spec ? &id_last : nullptr);
       } else {
-          if (prompt.isEmpty()) {
+          if (prompt.isEmpty() && history.empty()) {
               emit generationError(QStringLiteral("Empty request"));
               return;
           }
@@ -1469,18 +1460,19 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 }
 
                 // === НОВАЯ ЛОГИКА: ПРОВЕРКА НА TOOL CALL (SPECULATIVE) ===
-                QString toolName, toolArgs;
+//                QString toolName, toolArgs;
                 // Полную проверку делаем только если '{' появился
-                if (toolCallPossible) {
-                  if (checkForToolCall(full, toolName, toolArgs)) {
-                    if (!toolCallEmitted) { 
-                      qDebug() << "[SilverBrain] Tool call detected (Speculative):" << toolName << toolArgs;
-                      emit toolCallRequested(toolName, toolArgs);
-                      finish_requested = true;
-                      break; // Прерываем внутренний цикл, внешний прервется из-за !finish_requested
-                    }
-                  }
-                }
+                //if (toolCallPossible) {
+                //  if (checkForToolCall(full, toolName, toolArgs)) {
+                //    if (!toolCallEmitted) { 
+                //      qDebug() << "[SilverBrain] Tool call detected (Speculative):" << toolName << toolArgs;
+                //      emit toolCallRequested(toolName, toolArgs);
+                //      toolCallEmitted = true;
+                //      finish_requested = true;
+                //      break; // Прерываем внутренний цикл, внешний прервется из-за !finish_requested
+                //    }
+                //  }
+                //}
                 // ============================================================
             }
 
@@ -1570,15 +1562,16 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             }
 
             // === НОВАЯ ЛОГИКА: ПРОВЕРКА НА TOOL CALL (STANDARD) ===
-            QString toolName, toolArgs;
-            if (checkForToolCall(full, toolName, toolArgs)) {
-                if constexpr (kDebugTokens) {
-                  qDebug() << "[SilverBrain] Tool call detected (Standard):" << toolName << toolArgs;
-                }
-                emit toolCallRequested(toolName, toolArgs);
-                finish_requested = true;
-                break;
-            }
+            //QString toolName, toolArgs;
+            //if (checkForToolCall(full, toolName, toolArgs)) {
+            //    if constexpr (kDebugTokens) {
+            //      qDebug() << "[SilverBrain] Tool call detected (Standard):" << toolName << toolArgs;
+            //    }
+            //    emit toolCallRequested(toolName, toolArgs);
+            //    toolCallEmitted = true;
+            //    finish_requested = true;
+            //    break;
+            //}
             // ========================================================
 
             if (!decodeTokens(context, &tok, 1, nextPos)) {
@@ -1589,18 +1582,6 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
             ++nextPos;
             emitGenerationStats(nGen, genStart);
         }
-        
-        // if (!finish_requested) {
-        //     qDebug() << "[SilverBrain] Generation finished after reaching max tokens.";
-        //     const QString fallback = QStringLiteral("\n\nSorry, I don't know.");
-        //     full += "\n</think>";
-        //     full += fallback.toStdString();
-        //     think = false;
-        //     m_rawAccum.clear();
-        //     emit tokenReceived(fallback);
-        // } else {
-        //     qDebug() << "[SilverBrain] Generation finished (stop/tool call). nGen =" << nGen;
-        // }
     }
 
     // Обрыв по лимиту: лимит исчерпан, но ни EOS, ни tool call, ни Stop не случились.
@@ -1608,10 +1589,17 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     const bool hitTokenLimit = (nGen >= kMaxNewTokens) && !finish_requested;
     const bool isSegment = hitTokenLimit && (m_autoContinueCount < kMaxAutoContinues);
 
-    // 5. Финализация
-    finalizeGeneration(full, pending, nGen, genStart, isSegment);
-    // 6. ПОСТ-ПРОВЕРКА: если модель завершила генерацию (EOG), 
+    // 5. Сохраняем копию полного текста ДО финализации для диагностики и поиска инструментов
+    std::string rawFullText = full;
 
+    if constexpr (kDebugTokens) {
+      qDebug() << "[SilverBrain] Raw full text length:" << rawFullText.length();
+      qDebug() << "[SilverBrain] Raw tail:" << QString::fromStdString(rawFullText).right(300);
+    }
+
+    finalizeGeneration(full, pending, nGen, genStart, isSegment);
+
+    // 6. ПОСТ-ПРОВЕРКА: если модель завершила генерацию (EOG), 
     qDebug() << "[SilverBrain] Post-check: full length =" << full.length()
             << "tail:" << QString::fromStdString(full).right(200);
 
@@ -1620,11 +1608,20 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
     // пост-проверка tool call — как было, но только на финальном тексте
     if (!isSegment) {
       QString toolName, toolArgs;
-      if (checkForToolCall(m_segmentBuffer, toolName, toolArgs)) {
+      // Отладка: показываем, что именно передаем в парсер
+      if constexpr (kDebugTokens) {
+        qDebug() << "[SilverBrain] Post-check: Attempting to parse rawFullText...";
+      }
+      if (checkForToolCall(rawFullText, toolName, toolArgs)) {
         if (!toolCallEmitted) {  
           qDebug() << "[SilverBrain] Tool call detected in FINAL text:" << toolName;
-          toolCallEmitted = true;
           emit toolCallRequested(toolName, toolArgs);
+          toolCallEmitted = true;
+        }
+      }
+      else {
+        if constexpr (kDebugTokens) {
+          qDebug() << "[SilverBrain] No tool call found in post-check.";
         }
       }
     }
@@ -2132,29 +2129,35 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
   //     nGen);
   // 1. Токен-стоп: словарный EOG или спец-токен из стоп-набора
   const bool eog = m_stopTokens.count(tok) || llama_vocab_is_eog(vocab, tok);
-        auto tokenText = [&](llama_token id) -> QString {
-          char piece[1024];
-          const int n = llama_token_to_piece(
-              vocab, id, piece, sizeof(piece), 0, true);
+  auto tokenText = [&](llama_token id) -> QString {
+    char piece[1024];
+    const int n = llama_token_to_piece(
+        vocab, id, piece, sizeof(piece), 0, true);
 
-          if (n <= 0) {
-              return QStringLiteral("<piece-error>");
-          }
+    if (n <= 0) {
+        return QStringLiteral("<piece-error>");
+    }
 
-          return QString::fromUtf8(piece, n);
-      };
+    return QString::fromUtf8(piece, n);
+  };
   if (eog) {
     qDebug().noquote()
-    << "[Generation] EOG token:"
-    << "id =" << tok
-    << "piece =" << tokenText(tok)
-    << "think =" << think
-    << "is_eog =" << llama_vocab_is_eog(vocab, tok);
+      << "[Generation] EOG token detected:"
+      << "id =" << tok
+      << "piece =" << tokenText(tok)
+      << "think =" << think
+      << "is_eog =" << llama_vocab_is_eog(vocab, tok);
+    
+    // ВАЖНО: Сначала сбрасываем накопленный буфер в full, 
+    // иначе JSON, который модель выдала прямо перед EOG, потеряется!      
     if (!m_rawAccum.isEmpty()) {
       emitDecoded(m_rawAccum, full);   // хвост должен доехать до истории
       m_rawAccum.clear();
     }
-    pending.clear();
+    if (!pending.empty()) {
+        full += pending;
+        pending.clear();
+    }
     ++nGen;
     if constexpr (kDebugTokens) {
       if (!llama_vocab_is_eog(vocab, tok))
@@ -2265,6 +2268,16 @@ void LlamaWorker::finalizeGeneration(
   QString clean = QString::fromStdString(full);
   clean.remove(chatMlRe);
   full = clean.toStdString();
+
+  // === НОВАЯ ОТЛАДКА: показываем, что добавляем в историю ===
+  if constexpr (kDebugTokens) {
+    qDebug() << "\n========== FINALIZE GENERATION ==========";
+    qDebug() << "full length:" << full.length();
+    qDebug() << "full preview:" << QString::fromStdString(full).left(300);
+    qDebug() << "full tail:" << QString::fromStdString(full).right(200);
+    qDebug() << "========================================\n";
+  }
+  // ========================================================
 
   // Накопление склеенного ответа
   m_segmentBuffer += full;
@@ -2422,10 +2435,40 @@ bool LlamaWorker::checkForToolCall(const std::string &text, QString &name, QStri
 
 // Вспомогательный метод для парсинга JSON с разными вариантами ключей
 bool LlamaWorker::tryParseToolCall(const QString &jsonStr, QString &name, QString &args) {
-    QJsonParseError parseError;
-    QJsonDocument doc = QJsonDocument::fromJson(jsonStr.toUtf8(), &parseError);
+    QString cleanJson = jsonStr;
     
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+    // 1. Исправление фатальной ошибки LLM: одиночные обратные слеши в Windows-путях.
+    // Заменяем все '\' на '\\'. Если там уже было '\\', станет '\\\\' (что валидно в JSON).
+    // Если там был одиночный '\P', станет '\\P' (что тоже валидно в JSON и означает literal '\P').
+    cleanJson.replace("\\", "\\\\");
+    
+    // 2. Удаляем возможные markdown-обертки или мусорные префиксы, которые могли попасть внутрь { }
+    cleanJson.remove(QRegularExpression("^\\s*```json\\s*", QRegularExpression::CaseInsensitiveOption));
+    cleanJson.remove(QRegularExpression("\\s*```\\s*$", QRegularExpression::CaseInsensitiveOption));
+    cleanJson.remove(QRegularExpression("^\\s*\\.SERVERS\\s*", QRegularExpression::CaseInsensitiveOption));
+
+    // 3. "Грязный" парсинг: ищем первую '{' и последнюю '}'
+    // Это отсекает любые префиксы вроде ".SERVERS", "Sure, here is the tool call:" и т.д.
+    int firstBrace = cleanJson.indexOf('{');
+    int lastBrace = cleanJson.lastIndexOf('}');
+    
+    if (firstBrace != -1 && lastBrace > firstBrace) {
+        cleanJson = cleanJson.mid(firstBrace, lastBrace - firstBrace + 1);
+    }
+
+    QJsonParseError parseError;
+    QJsonDocument doc = QJsonDocument::fromJson(cleanJson.toUtf8(), &parseError);
+    
+    if (parseError.error != QJsonParseError::NoError) {
+        if constexpr (kDebugTokens) {
+            qDebug() << "[SilverBrain] JSON parse error:" << parseError.errorString() 
+                     << "at offset" << parseError.offset;
+            qDebug() << "[SilverBrain] Failed JSON string:" << cleanJson;
+        }
+        return false;
+    }
+    
+    if (!doc.isObject()) {
         return false;
     }
     
@@ -2444,8 +2487,7 @@ bool LlamaWorker::tryParseToolCall(const QString &jsonStr, QString &name, QStrin
     
     // Если нашли имя и аргументы - это tool call
     if (!name.isEmpty() && !argsValue.isNull()) {
-        // Сохраняем оригинальный JSON для передачи в LlamaEngine
-        args = jsonStr;
+        args = cleanJson; // Возвращаем исправленный JSON
         return true;
     }
     
@@ -2453,9 +2495,34 @@ bool LlamaWorker::tryParseToolCall(const QString &jsonStr, QString &name, QStrin
 }
 
 void LlamaWorker::appendToolResult(const QString &toolName, const QString &result) {
-    // Формат, который llama.cpp корректно обработает через llama_chat_apply_template для Qwen
-    history.emplace_back("tool", result.toStdString());
-    
+  // === ОТЛАДКА ===
+  if constexpr (kDebugTokens) {
+    qDebug() << "\n========== APPEND TOOL RESULT ==========";
+    qDebug() << "Tool name:" << toolName;
+    qDebug() << "Result length:" << result.length();
+    qDebug() << "Result preview:" << result.left(200);
+    qDebug() << "History size BEFORE:" << history.size();
+    for (size_t i = 0; i < history.size(); ++i) {
+      qDebug() << "[" << i << "] role:" << QString::fromStdString(history[i].role);
+    }
+    qDebug() << "========================================\n";
+  }
+  // ===============  
+
+  // Формат, который llama.cpp корректно обработает через llama_chat_apply_template для Qwen
+  // Структура: user → assistant (tool call) → user (tool result) → assistant (продолжение)
+    history.emplace_back("user", result.toStdString());
+    // === ОТЛАДКА: показываем историю ПОСЛЕ добавления ===
+    if constexpr (kDebugTokens) {
+      qDebug() << "\n========== APPEND TOOL RESULT (AFTER) ==========";
+      qDebug() << "History size AFTER:" << history.size();
+      for (size_t i = 0; i < history.size(); ++i) {
+        qDebug() << "[" << i << "] role:" << QString::fromStdString(history[i].role)
+          << "preview:" << QString::fromStdString(history[i].text).left(100);
+      }
+      qDebug() << "================================================\n";
+    }
+    // ================================================   
     // Сбрасываем внутренние флаги состояния перед новой генерацией
     think = false;
     m_rawAccum.clear();
@@ -2605,7 +2672,7 @@ void LlamaEngine::generateAsync(const QString &prompt, bool isContinuation) {
 
 // Новый метод для вызова после выполнения инструмента
 void LlamaEngine::resumeGeneration() {
-    generateAsync("", true); // Пустая строка = режим возобновления
+    generateAsync("", false); // Пустая строка = режим возобновления
 }
 
 void LlamaEngine::clearHistory() { emit clearHistoryRequested(); }
@@ -2684,11 +2751,13 @@ void LlamaEngine::onToolCallRequested(const QString &name, const QString &argume
 
     QString result = readFileChunked(path, offset, limit);
 
-    m_worker->appendToolResult(name, result);
+    //m_worker->appendToolResult(name, result);
+    deliverToolResult(name, result);
     // Создаём новый пузырь для размышлений модели над этим чанком
     emit addAssistantBubble();
+    
     // Широко закрываем историю перед следующим вызовом
-    m_worker->compactHistory();
+    //m_worker->compactHistory();
     resumeGeneration();
   }
   else if (name == "search_web") {
@@ -2703,15 +2772,21 @@ void LlamaEngine::onToolCallRequested(const QString &name, const QString &argume
     int maxResults = args["max_results"].toInt(5);
 
     if (query.isEmpty()) {
-      m_worker->appendToolResult(name, "Error: query is empty");
+//      m_worker->appendToolResult(name, "Error: query is empty");
+      deliverToolResult(name, "Error: query is empty");
     }
     else {
       auto engines = SearchEngineStore::load();
       int activeIdx = SearchEngineStore::activeIndex();
 
       if (engines.isEmpty() || activeIdx < 0 || activeIdx >= engines.size()) {
-        m_worker->appendToolResult(name, 
-          "Error: no search engine configured"
+        // m_worker->appendToolResult(name, 
+        //   "Error: no search engine configured"
+        //   "Answer from your own knowledge and mention that "
+        //   "a web search engine is not set up."
+        // );
+        deliverToolResult(name, 
+                    "Error: no search engine configured"
           "Answer from your own knowledge and mention that "
           "a web search engine is not set up."
         );
@@ -2721,12 +2796,13 @@ void LlamaEngine::onToolCallRequested(const QString &name, const QString &argume
           << "for:" << query;
 //        QString result = WebSearch::run(engines[activeIdx], query, maxResults);
         QString result = WebSearch::runWithFallback(query, maxResults);
-        m_worker->appendToolResult(name, result);
+//        m_worker->appendToolResult(name, result);
+        deliverToolResult(name, result);
       }
     }
 
     emit addAssistantBubble();
-    m_worker->compactHistory();
+//    m_worker->compactHistory();
     resumeGeneration();
   }
   else if (name == "fetch_url") {
@@ -2741,35 +2817,58 @@ void LlamaEngine::onToolCallRequested(const QString &name, const QString &argume
     int maxChars = args["max_chars"].toInt(100000);
 
     if (url.isEmpty()) {
-      m_worker->appendToolResult(name, "Error: url is empty");
+//      m_worker->appendToolResult(name, "Error: url is empty");
+      deliverToolResult(name, "Error: url is empty");
+
     }
     else {
       qDebug() << "[SilverBrain] Fetching URL:" << url;
       QString result = WebFetch::fetch(url, maxChars);
-      m_worker->appendToolResult(name, result);
+//      m_worker->appendToolResult(name, result);
+      deliverToolResult(name, result);
     }
 
     emit addAssistantBubble();
-    m_worker->compactHistory();
+//    m_worker->compactHistory();
     resumeGeneration();
   }
   else {
-    m_worker->appendToolResult(name, "Error: unknown tool '" + name + "'");
+//    m_worker->appendToolResult(name, "Error: unknown tool '" + name + "'");
+    deliverToolResult(name, "Error: unknown tool '" + name + "'");
     emit addAssistantBubble();
     resumeGeneration();
   }
 }
 
-void LlamaEngine::resumeGenerationAfterTool() {
-    if (m_busy) return;
-    m_busy = true;
-    emit busyChanged();
-    // Вызываем метод воркера, который генерирует ответ на основе обновленной истории
-    // Передаем пустую строку. В LlamaWorker::generateAsync мы специально 
-    // добавили проверку: если prompt.isEmpty(), новое сообщение "user" не добавляется,
-    // и генерация идет строго на основе обновленной истории (где уже есть ответ "tool").
-    generateAsync("", true);
+void LlamaEngine::deliverToolResult(const QString &name, const QString &result) {
+  // Всё состояние llama.cpp трогаем только из потока worker'а.
+  // QueuedConnection гарантирует порядок: сначала результат+сжатие, потом resume.
+  QMetaObject::invokeMethod(m_worker, [w = m_worker, name, result]() {
+    w->appendToolResult(name, result);
+//    w->compactHistory();
+  }, Qt::QueuedConnection);
 }
+
+
+// void LlamaEngine::resumeGenerationAfterTool() {
+//     if (m_busy) return;
+//     m_busy = true;
+//     emit busyChanged();
+//     // Вызываем метод воркера, который генерирует ответ на основе обновленной истории
+//     // Передаем пустую строку. В LlamaWorker::generateAsync мы специально 
+//     // добавили проверку: если prompt.isEmpty(), новое сообщение "user" не добавляется,
+//     // и генерация идет строго на основе обновленной истории (где уже есть ответ "tool").
+//     generateAsync("", true);
+// }
+
+void LlamaEngine::resumeGenerationAfterTool() {
+  // НЕ через generateAsync(): generationFinished от tool-call хода ещё не
+  // обработан, m_busy=true, и вызов был бы проглочен. Busy остаётся поднятым
+  // на весь тул-цикл, снимется по generationFinished возобновлённой генерации.
+  emit generateRequested("", QString(), false, m_temperature, m_repeatPenalty,
+                         m_presencePenalty, m_frequencyPenalty);
+}
+
 
 QString LlamaEngine::readFileChunked(const QString &path, int offset, int limit) {
     const int maxToolResult = m_contextSize * 0.5; // Ограничение размера результата инструмента
@@ -2832,48 +2931,68 @@ void LlamaEngine::reloadModel() {
 }
 
 void LlamaWorker::compactHistory() {
-    // Находим все tool results и заменяем их на краткие резюме
+  // === ОТЛАДКА: показываем историю ДО сжатия ===
+  if constexpr (kDebugTokens) {
+    qDebug() << "\n========== COMPACT HISTORY (BEFORE) ==========";
+    qDebug() << "History size:" << history.size();
     for (size_t i = 0; i < history.size(); ++i) {
-        if (history[i].role == "tool") {
-            // Извлекаем информацию о файле и offset из tool result
-            QString toolText = QString::fromStdString(history[i].text);
-            
-            // Парсим: "📎 **File: llama-engine.cpp** (offset: 0, read: 4096 bytes)"
-            QRegularExpression re(R"(📎 \*\*File: ([^*]+)\*\* \(offset: (\d+), read: (\d+) bytes\))");
-            QRegularExpressionMatch match = re.match(toolText);
-            
-            if (match.hasMatch()) {
-                QString fileName = match.captured(1);
-                int offset = match.captured(2).toInt();
-                int size = match.captured(3).toInt();
-                
-                // Заменяем длинный tool result на краткое резюме
-                history[i].text = QString("[Chunk analyzed: %1, offset %2-%3, %4 bytes]")
-                    .arg(fileName)
-                    .arg(offset)
-                    .arg(offset + size)
-                    .arg(size)
-                    .toStdString();
-            }
-            // Парсим: "🔍 **Search results for: 'query'**"
-            QRegularExpression reSearch(R"(🔍 \*\*Search results for: '([^']+)'\*\*)");
-            QRegularExpressionMatch matchSearch = reSearch.match(toolText);
-            if (matchSearch.hasMatch()) {
-              QString query = matchSearch.captured(1);
-              //int resultCount = toolText.count(QStringLiteral("• "));
-              int resultCount = toolText.count(QRegularExpression(R"((^|\n)\d+\. )"));
-              history[i].text = QString("[Web search analyzed: '%1', %2 results reviewed]")
-                .arg(query).arg(resultCount).toStdString();
-            }
+      qDebug() << "[" << i << "] role:" << QString::fromStdString(history[i].role)
+        << "length:" << history[i].text.length()
+        << "preview:" << QString::fromStdString(history[i].text).left(100);
+    }
+    qDebug() << "==============================================\n";
+  }
+  // ============================================
+
+  // ИСПРАВЛЕНИЕ: Ищем tool results по содержимому, а не по роли "tool"
+  // Теперь они имеют роль "user", но начинаются с "📎 **File:"
+  for (size_t i = 0; i < history.size(); ++i) {
+    QString content = QString::fromStdString(history[i].text);
+
+    // Проверяем, начинается ли сообщение с маркера файла
+    if (content.startsWith("📎 **File:")) {
+      // Извлекаем информацию о файле и offset из tool result
+      QRegularExpression re(R"(📎 \*\*File: ([^*]+)\*\* \(offset: (\d+), read: (\d+) bytes\))");
+      QRegularExpressionMatch match = re.match(content);
+      if (match.hasMatch()) {
+        QString fileName = match.captured(1);
+        int offset = match.captured(2).toInt();
+        int size = match.captured(3).toInt();
+
+        // Заменяем длинный tool result на краткое резюме
+        history[i].text = QString("[Chunk analyzed: %1, offset %2-%3, %4 bytes]")
+          .arg(fileName)
+          .arg(offset)
+          .arg(offset + size)
+          .arg(size)
+          .toStdString();
+
+        if constexpr (kDebugTokens) {
+          qDebug() << "[SilverBrain] Compacted tool result at index" << i
+            << "to:" << QString::fromStdString(history[i].text);
         }
+      }
     }
-    
-    // Очищаем KV-кэш, чтобы промпт пересчитался с новой историей
-    if (context) {
-        llama_memory_clear(llama_get_memory(context), true);
+  }
+
+  // === ОТЛАДКА: показываем историю ПОСЛЕ сжатия ===
+  if constexpr (kDebugTokens) {
+    qDebug() << "\n========== COMPACT HISTORY (AFTER) ==========";
+    qDebug() << "History size:" << history.size();
+    for (size_t i = 0; i < history.size(); ++i) {
+      qDebug() << "[" << i << "] role:" << QString::fromStdString(history[i].role)
+        << "length:" << history[i].text.length()
+        << "preview:" << QString::fromStdString(history[i].text).left(150);
     }
-    
-    qDebug() << "[SilverBrain] History compacted. New size:" << history.size();
+    qDebug() << "=============================================\n";
+  }
+  // ============================================
+
+  // Очищаем KV-кэш, чтобы промпт пересчитался с новой историей
+  if (context) {
+    llama_memory_clear(llama_get_memory(context), true);
+  }
+  qDebug() << "[SilverBrain] History compacted. New size:" << history.size();
 }
 
 void LlamaEngine::setNGpuLayers(int layers) {

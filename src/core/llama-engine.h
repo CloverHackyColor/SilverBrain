@@ -106,7 +106,7 @@ signals:
 
 private:
   bool ensureLoaded();
-  static constexpr bool kDebugTokens = false;
+  static constexpr bool kDebugTokens = true;
 
   std::string buildPrompt() const;
 
@@ -148,7 +148,7 @@ private:
   void
   finalizeGeneration(std::string &full, std::string &pending, int nGen,
                      const std::chrono::steady_clock::time_point &genStart,
-                    bool isSegment);          // true = будет автопродолжение
+                    bool isSegment);          // true = будет автопродолжение                
 
   std::string m_segmentBuffer;   // накопленный текст текущего (склеенного) ответа
   llama_model *model = nullptr;
@@ -393,6 +393,8 @@ private slots:
 private:
   void resumeGenerationAfterTool();
   QString readFileChunked(const QString &path, int offset, int limit);
+  
+  void deliverToolResult(const QString &name, const QString &result);  
 
   QThread m_thread;
   QNetworkAccessManager* m_networkManager = nullptr;

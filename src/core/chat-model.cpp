@@ -115,6 +115,21 @@ void ChatModel::appendReasoningToLast(const QString &piece) {
   emitChangedAt(static_cast<int>(m_messages.size()) - 1, ReasoningRole);
 }
 
+void ChatModel::appendTo(int row, const QString &piece) {
+  if (row < 0 || row >= static_cast<int>(m_messages.size()))
+    return;
+  m_messages[row].text += piece;
+  emitChangedAt(row, TextRole);
+}
+
+void ChatModel::appendReasoningTo(int row, const QString &piece) {
+  if (row < 0 || row >= static_cast<int>(m_messages.size()))
+    return;
+  m_messages[row].reasoning += piece;
+  emitChangedAt(row, ReasoningRole);
+}
+
+
 void ChatModel::clear() {
   beginResetModel();
   m_messages.clear();

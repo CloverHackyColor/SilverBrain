@@ -51,6 +51,12 @@ public:
   Q_INVOKABLE void markStreaming();     // последняя assistant-реплика стримится
   Q_INVOKABLE void finishStreaming();   // генерация завершена
   Q_INVOKABLE void setRating(int row, int rating);  // рейтинг ответа
+  Q_INVOKABLE int lastMessageIndex() const {
+    return static_cast<int>(m_messages.size()) - 1;
+  }
+  Q_INVOKABLE void appendTo(int row, const QString &piece);
+  Q_INVOKABLE void appendReasoningTo(int row, const QString &piece);
+
 
 signals:
   void emptyChanged();
