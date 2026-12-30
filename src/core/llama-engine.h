@@ -103,10 +103,15 @@ signals:
   void toolCallRequested(const QString &name, const QString &argumentsJson);
   //void imageReceived(const QString &originalPath);
   void generationStarted();
+  void liveStats(int generated, double tokensPerSec, int freeContext);
 
 private:
   bool ensureLoaded();
   static constexpr bool kDebugTokens = true;
+  QElapsedTimer m_genClock;      // с начала генерации
+  QElapsedTimer m_statsClock;    // троттлинг обновлений
+  int m_decodedTotal = 0;
+  int m_lastStatsBucket = -1;
 
   std::string buildPrompt() const;
 
@@ -136,6 +141,8 @@ private:
                            
   bool decodeTokens(llama_context *ctx, const llama_token *tokens, int32_t n,
                   llama_pos firstPos);
+
+  bool tryParseGemmaToolCall(const QString &text, QString &name, QString &args);                
 
   QString stripChannels(const QString &incoming); 
 
@@ -366,14 +373,13 @@ signals:
                          float temperature, float repeatPenalty,
                          float presencePenalty, float frequencyPenalty);
   void generationStarted();
+  void liveStats(int generated, double tokensPerSec, int freeContext);
 
   // Для зрения
   void mmprojPathChanged();
   void imagePathChanged();
 
   void mtpAvailableChanged();
-  //void mtpEnabledChanged();  
-  //void mtpEnabledRequested(bool on); // внутренний: уводит команду в поток
   void speculationModeChanged();
   void specActiveChanged();
   void speculationRequested(int mode); // внутренний: уводит команду в поток

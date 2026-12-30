@@ -57,7 +57,8 @@ SilverBrainEngine::SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
         this,  &SilverBrainEngine::speculationModeChanged);
   connect(m_llm, &LlamaEngine::specActiveChanged,
         this,  &SilverBrainEngine::specActiveChanged);
-
+  connect(m_llm, &LlamaEngine::liveStats, this,
+          &SilverBrainEngine::liveStats);
 
   // Indexer
   m_indexer = new CodeIndexer(m_emb);
@@ -86,6 +87,9 @@ SilverBrainEngine::SilverBrainEngine(LlamaEngine *llm, EmbeddingEngine *emb,
   connect(m_llm, &LlamaEngine::nGpuLayersChanged, this, &SilverBrainEngine::nGpuLayersChanged);
   
   connect(m_llm, &LlamaEngine::generationStarted, this, &SilverBrainEngine::generationStarted);    
+  connect(m_llm, &LlamaEngine::tokensGenerated, this,
+        &SilverBrainEngine::tokensGenerated);
+
 
     // Восстанавливаем проект и индекс прошлой сессии
   QSettings settings;

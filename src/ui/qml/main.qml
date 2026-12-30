@@ -596,7 +596,7 @@ ApplicationWindow {
 							Label {
 									id: generationStats
 									// Показываем только когда модель занята генерацией (но не загрузкой)
-									visible: silverBrain.busy && !silverBrain.loading 
+									visible: !silverBrain.loading 
 									Layout.fillWidth: true
 									horizontalAlignment: Text.AlignHCenter
 									font.pixelSize: 12
@@ -607,10 +607,10 @@ ApplicationWindow {
 									property int currentTokens: 0
 									property int currentFree: 0
 									property string currentSpeed: "0.0"
-									property string currentStatus: "💭 Thinking..." 
+									property string currentStatus: "🟢 Ready" //"💭 Thinking..." 
 									
 									// Формируем живую строку
-									text: "💭 Thinking... Generated: " + currentTokens + 
+									text: currentStatus + " | Generated: " + currentTokens + 
 											" tok. | Free: " + currentFree + 
 											" | Speed: " + currentSpeed + " t/s"
 							}
@@ -806,7 +806,7 @@ ApplicationWindow {
             // Дописываем в последнее сообщение (пустое, созданное в sendMessage)
 						if (streamTargetIndex >= 0)
 								chatModel.appendReasoningTo(streamTargetIndex, piece)
-            generationStats.currentStatus = "🧠 Reasoning..."
+            generationStats.currentStatus = "🧠 Thinking..."
         }
         function onTokensGenerated(count) {
             generationStats.currentTokens = count
@@ -817,6 +817,7 @@ ApplicationWindow {
             // Очищаем статистику после завершения
             generationStats.currentTokens = 0
             generationStats.currentSpeed = "0.0"
+						generationStats.currentStatus = "🟢 Ready"
 						streamTargetIndex = -1   // стрим закончен, якорь больше не живёт
             chatModel.finishStreaming()
         }
@@ -836,7 +837,7 @@ ApplicationWindow {
         function onPromptProgress(p) {
             promptBar.visible = true
             promptBar.value = p
-            generationStats.currentStatus = "📥 Processing prompt..."
+            generationStats.currentStatus = "📥 Processing prompt..." + (isFinite(silverBrain.promptProgress) ? Math.round(silverBrain.promptProgress) : 0) + "%"
         }
         function onGenSpeed(tps) {
            // liveStats.text = "Speed: " + Number(tps).toFixed(1) + " t/s"
@@ -848,7 +849,7 @@ ApplicationWindow {
         }
         function onStatsAppended(line) {
 						generationStats.currentStatus = line  
-//            chatModel.addMessage("stats", line)
+            chatModel.addMessage("stats", line)
 // Если статистику хочется видеть в ленте как сейчас — можно оставить addMessage("stats", ...), но тогда она обязана идти после привязки якоря, а якорь должен быть по id, а не по индексу (индекс сдвигается при вставках). Если модель даёт стабильный id сообщения — храните его.
         }
 
@@ -891,5 +892,13 @@ ApplicationWindow {
             }
         }
     }
+		Connections {
+				target: silverBrain
+				function onLiveStats(tokens, speed, free) {
+						generationStats.currentTokens = tokens
+						generationStats.currentSpeed = speed.toFixed(1)
+						generationStats.currentFree = free
+				}
+		}
 }
 

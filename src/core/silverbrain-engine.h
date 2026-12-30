@@ -132,6 +132,7 @@ signals:
   void statsAppended(QString line);
   void historySaved(bool ok);
   void historyLoaded(bool ok); 
+  void liveStats(int generated, double tokensPerSec, int freeContext);
 
   void mtpAvailableChanged();
   void speculationModeChanged();
