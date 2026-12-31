@@ -1565,19 +1565,6 @@ void LlamaWorker::generateAsync(const QString &prompt, const QString &imagePath,
                 break;
             }
 
-            // === НОВАЯ ЛОГИКА: ПРОВЕРКА НА TOOL CALL (STANDARD) ===
-            //QString toolName, toolArgs;
-            //if (checkForToolCall(full, toolName, toolArgs)) {
-            //    if constexpr (kDebugTokens) {
-            //      qDebug() << "[SilverBrain] Tool call detected (Standard):" << toolName << toolArgs;
-            //    }
-            //    emit toolCallRequested(toolName, toolArgs);
-            //    toolCallEmitted = true;
-            //    finish_requested = true;
-            //    break;
-            //}
-            // ========================================================
-
             if (!decodeTokens(context, &tok, 1, nextPos)) {
                 emit generationError(QStringLiteral("llama_process failed"));
                 finish_requested = true;
@@ -2162,13 +2149,14 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
     return QString::fromUtf8(piece, n);
   };
   if (eog) {
-    // qDebug().noquote()
-    //   << "[Generation] EOG token detected:"
-    //   << "id =" << tok
-    //   << "piece =" << tokenText(tok)
-    //   << "think =" << think
-    //   << "is_eog =" << llama_vocab_is_eog(vocab, tok);
-    
+    if constexpr (kDebugTokens) {
+      qDebug().noquote()
+        << "[Generation] EOG token detected:"
+        << "id =" << tok
+        << "piece =" << tokenText(tok)
+        << "think =" << think
+        << "is_eog =" << llama_vocab_is_eog(vocab, tok);
+    }
     // ВАЖНО: Сначала сбрасываем накопленный буфер в full, 
     // иначе JSON, который модель выдала прямо перед EOG, потеряется!      
     if (!m_rawAccum.isEmpty()) {
@@ -2180,13 +2168,6 @@ bool LlamaWorker::handleAcceptedToken(llama_token tok, std::string &full,
         pending.clear();
     }
     ++nGen;
-    // if constexpr (kDebugTokens) {
-    //   if (!llama_vocab_is_eog(vocab, tok))
-    //     qDebug() << "[Generation] Stopped by stop-token:"
-    //             << llama_vocab_get_text(vocab, tok) << tok;
-    //   qDebug() << "[Generation] EOG: nGen =" << nGen << "think =" << think
-    //           << "full length =" << full.size();
-    // }
     return true;
   }
 

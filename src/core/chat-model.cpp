@@ -29,7 +29,7 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const {
     return msg.streaming;
   case ImageRole:
     // QML-Image ждёт URL, а не голый путь
-    qDebug() << "[ImageRole] row" << index.row() << "->" << msg.imagePath;
+    //qDebug() << "[ImageRole] row" << index.row() << "->" << msg.imagePath;
     return msg.imagePath.isEmpty() ? QVariant() : QUrl::fromLocalFile(msg.imagePath);
   case RatingRole:
     return msg.rating;

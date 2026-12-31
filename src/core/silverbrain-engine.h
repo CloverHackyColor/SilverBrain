@@ -99,7 +99,6 @@ public:
   void setImagePath(const QString &v) { m_llm->setImagePath(v); }
 
   bool mtpAvailable() const { return m_llm->mtpAvailable(); }
-  //bool mtpEnabled()   const { return m_llm->mtpEnabled(); }
   int speculationMode() const { return m_llm->speculationMode(); }
   int specActive() const { return m_llm->specActive(); }
 
@@ -151,7 +150,6 @@ signals:
 
 
 private slots:
-//  void onLlmModelLoaded(bool ok, const QString &error);
   void onEmbeddingModelLoaded(bool, const QString &);
   void onRetrievalFinished(const QStringList &relevantChunks);
   void onRetrievalError(const QString &error);

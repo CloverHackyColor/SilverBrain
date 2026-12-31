@@ -97,17 +97,17 @@ signals:
   void historyLoaded(bool ok);
   void tokensGenerated(int count);
   void mtpAvailableChanged(bool available);
-  //void mtpEnabledChanged(bool enabled);
+
   void specModeActiveChanged(int mode); // фактически активный режим после применения
   void specRequestedChanged(int mode);  // выбранный режим (в т.ч. авто-выбор при загрузке)
   void toolCallRequested(const QString &name, const QString &argumentsJson);
-  //void imageReceived(const QString &originalPath);
+
   void generationStarted();
   void liveStats(int generated, double tokensPerSec, int freeContext);
 
 private:
   bool ensureLoaded();
-  static constexpr bool kDebugTokens = true;
+  static constexpr bool kDebugTokens = false;
   QElapsedTimer m_genClock;      // с начала генерации
   QElapsedTimer m_statsClock;    // троттлинг обновлений
   int m_decodedTotal = 0;
@@ -142,7 +142,8 @@ private:
   bool decodeTokens(llama_context *ctx, const llama_token *tokens, int32_t n,
                   llama_pos firstPos);
 
-  bool tryParseGemmaToolCall(const QString &text, QString &name, QString &args);                
+  bool tryParseGemmaToolCall(const QString &text, QString &name, QString &args);   
+  bool tryParsePythonCall(const QString &text, QString &name, QString &args);           
 
   QString stripChannels(const QString &incoming); 
 
